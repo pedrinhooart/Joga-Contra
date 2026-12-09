@@ -25,6 +25,9 @@ class _Espiao implements SolicitacaoRepository {
     PapelSolicitacao? papel,
   }) => _base.listarDoMeuTime(papel: papel);
   @override
+  Future<List<SolicitacaoConfronto>> listarDoAnuncio(String idAnuncio) =>
+      _base.listarDoAnuncio(idAnuncio);
+  @override
   Future<Sincronizacao> sincronizar() => _base.sincronizar();
   @override
   Future<SolicitacaoConfronto> obter(String id) => _base.obter(id);

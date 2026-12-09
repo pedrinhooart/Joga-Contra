@@ -209,12 +209,12 @@ CALL teste_deve_falhar('Avaliação antes da partida realizada é rejeitada',
 
 -- Cancelamento da partida
 CALL teste_deve_falhar('Usuário de fora não cancela a partida',
-  CONCAT("CALL proc_cancelar_partida('", @p1, "', '", @u3, "', 'x')"));
-CALL proc_cancelar_partida(@p1, @u2, 'Chuva forte');
-CALL teste_verificar('Partida cancelada pelo capitão B; capitão A notificado; anúncio continua encerrado',
+  CONCAT("CALL proc_cancelar_partida('", @p1, "', '", @u3, "', 'x', TRUE)"));
+CALL proc_cancelar_partida(@p1, @u2, 'Chuva forte', TRUE);
+CALL teste_verificar('Partida cancelada pelo capitão B antes do início; capitão A notificado; anúncio reaberto (17)',
   (SELECT status = 'cancelada' AND id_time_cancelou = @t2 FROM partidas WHERE id_partida = @p1)
   AND EXISTS (SELECT 1 FROM notificacoes WHERE tipo = 'partida_cancelada' AND id_usuario_destinatario = @u1 AND id_partida = @p1)
-  AND (SELECT status = 'encerrado' FROM anuncios_partidas WHERE id_anuncio = @an1));
+  AND (SELECT status = 'ativo' FROM anuncios_partidas WHERE id_anuncio = @an1));
 CALL teste_deve_falhar('Partida cancelada não volta a confirmada',
   CONCAT("UPDATE partidas SET status = 'confirmada', id_time_cancelou = NULL, data_cancelamento = NULL WHERE id_partida = '", @p1, "'"));
 
@@ -298,7 +298,7 @@ CALL teste_verificar('Perfil público do time traz nome do capitão e estatísti
 
 -- Notificações
 CALL teste_executar('Marcar notificação como lida',
-  CONCAT("UPDATE notificacoes SET data_leitura = UTC_TIMESTAMP(3) WHERE id_usuario_destinatario = '", @u1, "'"));
+  CONCAT("UPDATE notificacoes SET data_leitura = UTC_TIMESTAMP(3) WHERE data_leitura IS NULL AND id_usuario_destinatario = '", @u1, "'"));
 CALL teste_deve_falhar('Texto da notificação é imutável',
   CONCAT("UPDATE notificacoes SET titulo = 'x' WHERE id_usuario_destinatario = '", @u1, "'"));
 
@@ -313,13 +313,17 @@ SELECT SUM(resultado = 'OK') AS aprovados, SUM(resultado <> 'OK') AS reprovados 
 -- -----------------------------------------------------------------------------
 DELETE FROM notas_avaliacao WHERE id_avaliacao IN (SELECT id_avaliacao FROM avaliacoes WHERE id_time_avaliador IN (@t1, @t2, @t3, @t4));
 DELETE FROM avaliacoes WHERE id_time_avaliador IN (@t1, @t2, @t3, @t4);
+DELETE FROM envios_push WHERE id_notificacao IN (SELECT id_notificacao FROM notificacoes WHERE id_usuario_destinatario IN (@u1, @u2, @u3, @u4, @u5));
 DELETE FROM notificacoes WHERE id_usuario_destinatario IN (@u1, @u2, @u3, @u4, @u5);
 DELETE FROM mensagens WHERE id_time_remetente IN (@t1, @t2, @t3, @t4);
+DELETE FROM lembretes_partidas WHERE id_partida IN (SELECT id_partida FROM partidas WHERE id_time_anunciante IN (@t1, @t2, @t3, @t4));
 DELETE FROM partidas WHERE id_time_anunciante IN (@t1, @t2, @t3, @t4);
 DELETE FROM solicitacoes_confronto WHERE id_time_solicitante IN (@t1, @t2, @t3, @t4);
 DELETE FROM anuncios_partidas WHERE id_time IN (@t1, @t2, @t3, @t4);
 DELETE FROM times_modalidades WHERE id_time IN (@t1, @t2, @t3, @t4);
 DELETE FROM times WHERE id_time IN (@t1, @t2, @t3, @t4);
+DELETE FROM preferencias_notificacoes WHERE id_usuario IN (@u1, @u2, @u3, @u4, @u5);
+DELETE FROM dispositivos_push WHERE id_usuario IN (@u1, @u2, @u3, @u4, @u5);
 DELETE FROM usuarios WHERE id_usuario IN (@u1, @u2, @u3, @u4, @u5);
 DROP PROCEDURE teste_deve_falhar;
 DROP PROCEDURE teste_executar;

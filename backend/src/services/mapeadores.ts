@@ -90,6 +90,11 @@ export const mapearAnuncio = (r: Linha) => ({
   descricao: r.descricao,
   status: r.status,
   totalSolicitacoes: r.total_solicitacoes,
+  // Só nas consultas do próprio anúncio (não na busca pública).
+  totalSolicitacoesRecebidas: r.total_recebidas,
+  totalSolicitacoesAceitas: r.total_aceitas,
+  idPartidaAtiva: r.id_partida_ativa,
+  totalPartidasCanceladas: r.total_partidas_canceladas,
 });
 
 export const mapearMensagem = (r: Linha) => ({

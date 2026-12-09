@@ -7,11 +7,12 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "vitest run",
-    "test:integracao": "vitest run --no-file-parallelism --testTimeout=15000 tests/integracao.test.ts tests/recuperacao-senha.integracao.test.ts tests/notificacoes.integracao.test.ts tests/notificacoes-eventos.integracao.test.ts tests/push.integracao.test.ts tests/chat-notificacoes.integracao.test.ts tests/lembretes-preferencias.integracao.test.ts",
+    "test:integracao": "vitest run --no-file-parallelism --testTimeout=15000 tests/integracao.test.ts tests/recuperacao-senha.integracao.test.ts tests/notificacoes.integracao.test.ts tests/notificacoes-eventos.integracao.test.ts tests/push.integracao.test.ts tests/push-tempo-real.integracao.test.ts tests/chat-notificacoes.integracao.test.ts tests/lembretes-preferencias.integracao.test.ts tests/busca-anuncios.integracao.test.ts tests/anuncio-ciclo.integracao.test.ts",
     "verify:db": "tsx src/scripts/verify-schema.ts",
     "verify:email": "tsx src/scripts/verify-email.ts",
     "notificacao:teste": "tsx src/scripts/notificacao-teste.ts",
-    "seed:reference": "tsx src/scripts/seed-reference.ts"
+    "seed:reference": "tsx src/scripts/seed-reference.ts",
+    "push:latencia": "tsx src/scripts/push-latencia.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

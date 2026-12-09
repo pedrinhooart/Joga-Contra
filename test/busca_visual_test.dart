@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:joga_contra/main.dart';
 import 'package:joga_contra/models/anuncio_partida.dart';
 import 'package:joga_contra/repositories/demo/demo_repositories.dart';
+import 'package:joga_contra/services/municipios.dart';
 import 'package:joga_contra/state/app_state.dart';
 import 'package:joga_contra/theme/tipografia.dart';
 import 'package:joga_contra/widgets/common.dart';
@@ -16,6 +17,7 @@ Future<AppState> _abrirApp(
   WidgetTester tester, {
   Size tela = const Size(600, 1600),
 }) async {
+  await tester.runAsync(Municipios.carregar);
   tester.view.physicalSize = tela;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -98,7 +100,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(_contagem(tester), 4);
 
+      // Cidade só com o estado (homônimos em estados diferentes).
       await tester.tap(find.text('Filtros'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SP').last);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Cidade'),

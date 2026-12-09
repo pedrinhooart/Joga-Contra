@@ -1,5 +1,6 @@
 import type { RowDataPacket } from 'mysql2';
 import { pool } from '../config/db.js';
+import { acordarFilaPush } from './push.js';
 import { env } from '../config/env.js';
 
 const UMA_HORA_MS = 60 * 60_000;
@@ -37,6 +38,8 @@ export async function executarRotinas() {
   } else {
     await pool.query('CALL proc_marcar_partidas_realizadas(?)', [env.HORAS_PARTIDA_REALIZADA]);
   }
+  // Anúncios expirados avisam os desafiantes: push na hora.
+  void acordarFilaPush();
 }
 
 /** Agenda as rotinas: ao iniciar e a cada hora. Falhas só são registradas. */

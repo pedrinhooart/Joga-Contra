@@ -216,6 +216,7 @@ describe.runIf(ativo)('notificações do chat', () => {
       titulo: 'Nova mensagem',
       corpo: `Você recebeu uma nova mensagem do time ${joga.nomeTime}.`,
       dados: expect.objectContaining({ tipo: 'mensagem_recebida', referenciaTipo: 'solicitacao', referenciaId: idSolicitacao }),
+      entrega: { prioridade: 'high', canal: 'joga_contra_avisos', validadeS: 86400 },
     });
     expect(JSON.stringify(doChat[0].mensagem)).not.toContain('privado');
   });

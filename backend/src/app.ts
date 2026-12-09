@@ -7,6 +7,7 @@ import { errorHandler, notFound } from './middlewares/error-handler.js';
 import { anunciosRouter } from './routes/anuncios.js';
 import { normalizarTextos } from './services/helpers.js';
 import { armazenamento } from './services/armazenamento.js';
+import { acordarFilaPush } from './services/push.js';
 import { authRouter } from './routes/auth.js';
 import { dispositivosRouter } from './routes/dispositivos.js';
 import { healthRouter } from './routes/health.js';
@@ -51,6 +52,18 @@ export function createApp() {
   // "a" + til separado, o que quebraria buscas, comparações e siglas.
   app.use((req, _res, next) => {
     req.body = normalizarTextos(req.body);
+    next();
+  });
+
+  // Push imediato: toda operação de escrita concluída pode ter criado
+  // notificações (na mesma transação, já confirmada quando a resposta sai).
+  // A fila é acordada logo em seguida, sem esperar a varredura periódica.
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      res.on('finish', () => {
+        if (res.statusCode < 400) void acordarFilaPush();
+      });
+    }
     next();
   });
 

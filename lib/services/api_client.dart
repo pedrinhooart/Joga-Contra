@@ -46,6 +46,19 @@ class ApiClient {
     );
   }
 
+  /// PATCH que devolve também o `meta` do envelope.
+  Future<({Object? data, Map<String, dynamic> meta})> patchComMeta(
+    String path, [
+    Object? body,
+  ]) async {
+    final envelope = await _enviar('PATCH', path, body: body);
+    final meta = envelope['meta'];
+    return (
+      data: envelope['data'],
+      meta: meta is Map<String, dynamic> ? meta : const <String, dynamic>{},
+    );
+  }
+
   Future<dynamic> post(String path, [Object? body]) =>
       _send('POST', path, body: body);
   Future<dynamic> put(String path, [Object? body]) =>

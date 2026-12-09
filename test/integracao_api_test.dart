@@ -173,11 +173,13 @@ void main() {
         const AtualizacaoTime(descricao: frase),
       );
       final refs = await dono.repos.referencias.carregar();
+      // Data futura: uma data fixa vence e o anúncio passa a ser recusado.
+      final dia = DateTime.now().add(const Duration(days: 30));
       final anuncio = await dono.repos.anuncios.criar(
         RascunhoAnuncio(
           idModalidade: refs.modalidades.last.id,
           idNivelTecnico: refs.niveisTecnicos.first.id,
-          dataHoraInicio: DateTime(2026, 11, 26, 21),
+          dataHoraInicio: DateTime(dia.year, dia.month, dia.day, 21),
           duracaoMinutos: 60,
           cidade: 'Cascavel',
           siglaEstado: 'PR',
@@ -187,7 +189,10 @@ void main() {
       expect(Formatos.hora(anuncio.dataHoraInicio), '21:00');
       final visto = await desafiante.repos.anuncios.obter(anuncio.id);
       expect(Formatos.hora(visto.dataHoraInicio), '21:00');
-      expect(Formatos.dataNumerica(visto.dataHoraInicio), '26/11/2026');
+      expect(
+        Formatos.dataNumerica(visto.dataHoraInicio),
+        Formatos.dataNumerica(dia),
+      );
       expect(visto.modalidade.nome, 'Futebol de Campo Reduzido');
       final time = await desafiante.repos.times.buscar(dono.idTime);
       expect(time.nome, 'União Esportiva');
@@ -232,7 +237,12 @@ void main() {
       expect(anuncio.time.siglaExibicao, isNotEmpty);
 
       final busca = await escolhido.repos.anuncios.buscar(
-        const FiltroAnuncios(cidade: 'São', texto: 'Campo Flutter'),
+        // Cidade inteira e com a UF (pedaço do nome não é mais cidade).
+        const FiltroAnuncios(
+          cidade: 'São Paulo',
+          siglaEstado: 'SP',
+          texto: 'Campo Flutter',
+        ),
       );
       expect(busca.map((a) => a.id), contains(anuncio.id));
       final porData = await escolhido.repos.anuncios.buscar(
@@ -319,8 +329,34 @@ void main() {
         throwsA(isA<ApiException>()),
       );
 
-      final cancelada = await escolhido.repos.partidas.cancelar(partida.id);
-      expect(cancelada.status, StatusPartida.cancelada);
+      // Cancelada antes do jogo: o anúncio volta a aceitar desafios (o
+      // desafiante não decide sobre a reabertura).
+      final cancelada = await escolhido.repos.partidas.cancelar(
+        partida.id,
+        reabrirAnuncio: false,
+      );
+      expect(cancelada.partida.status, StatusPartida.cancelada);
+      expect(cancelada.anuncioReaberto, isTrue);
+
+      final reaberto = (await dono.repos.anuncios.listarDoMeuTime()).firstWhere(
+        (a) => a.id == anuncio.id,
+      );
+      expect(reaberto.status, StatusAnuncio.ativo);
+      expect(reaberto.idPartidaAtiva, isNull);
+      expect(reaberto.totalPartidasCanceladas, 1);
+      expect(reaberto.totalSolicitacoesAceitas, 1);
+
+      // A solicitação encerrada não volta; o outro time desafia de novo.
+      final nova = await outro.repos.solicitacoes.solicitar(anuncio.id);
+      expect(nova.id, isNot(s2.id));
+      expect(nova.status, StatusSolicitacao.pendente);
+      final doAnuncio = await dono.repos.solicitacoes.listarDoAnuncio(
+        anuncio.id,
+      );
+      final status = {for (final s in doAnuncio) s.id: s.status};
+      expect(status[s1.id], StatusSolicitacao.confirmada);
+      expect(status[s2.id], StatusSolicitacao.encerrada);
+      expect(status[nova.id], StatusSolicitacao.pendente);
     });
 
     test('chat: enviada, entregue e visualizada chegam ao app', () async {

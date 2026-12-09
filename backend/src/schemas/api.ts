@@ -108,8 +108,11 @@ export const statusAnuncioSchema = z.object({ status: z.enum(['ativo', 'pausado'
 
 export const filtroAnunciosSchema = paginacao.extend({
   texto: z.string().trim().max(100).optional(),
-  cidade: z.string().trim().max(100).optional(),
+  /** Nome da cidade, comparado por inteiro (sem diferenciar acentos e maiúsculas), com siglaEstado quando houver. */
+  cidade: z.string().trim().max(100).transform((v) => v.replace(/\s+/g, ' ')).optional(),
   siglaEstado: siglaEstado.optional(),
+  /** "Jogos perto de você": cidade e UF do time autenticado, lidas no banco (ignora cidade/siglaEstado). */
+  pertoDoMeuTime: z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1').optional(),
   idModalidade: z.coerce.number().int().positive().optional(),
   idCategoriaEtaria: z.coerce.number().int().positive().optional(),
   idNivelTecnico: z.coerce.number().int().positive().optional(),
@@ -127,7 +130,14 @@ export const mensagemSchema = z.object({
   /** Gerado pelo app (UUID em minúsculas): repetir o envio não duplica a mensagem. */
   idMensagem: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).optional(),
 });
-export const cancelamentoPartidaSchema = z.object({ motivo: textoOpcional(500) });
+export const cancelamentoPartidaSchema = z.object({
+  motivo: textoOpcional(500),
+  /**
+   * Só vale para o capitão do anúncio: falso = não reabrir o anúncio. Padrão:
+   * reabrir (se ainda for antes do início). Quem desafiou não decide.
+   */
+  reabrirAnuncio: z.boolean().default(true),
+});
 export const avaliacaoSchema = z.object({
   notas: z
     .array(z.object({ idCriterio: idReferencia, nota: z.number().int().min(1).max(5) }))

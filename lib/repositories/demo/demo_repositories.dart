@@ -571,8 +571,25 @@ class DemoBanco {
       .where((s) => s.anuncio.id == idAnuncio && s.status.emAberto)
       .length;
 
-  AnuncioPartida comContagem(AnuncioPartida a) =>
-      a.copyWith(totalSolicitacoes: contarSolicitacoesAbertas(a.id));
+  /// Mesmos contadores calculados pela API (`SELECT_ANUNCIO`).
+  AnuncioPartida comContagem(AnuncioPartida a) {
+    final doAnuncio = solicitacoes.where((s) => s.anuncio.id == a.id);
+    final partidasDoAnuncio = partidas.where((p) => p.idAnuncio == a.id);
+    final ativa = partidasDoAnuncio.where(
+      (p) => p.status != StatusPartida.cancelada,
+    );
+    return a.copyWith(
+      totalSolicitacoes: contarSolicitacoesAbertas(a.id),
+      totalSolicitacoesRecebidas: doAnuncio.length,
+      totalSolicitacoesAceitas: doAnuncio
+          .where((s) => s.status == StatusSolicitacao.confirmada)
+          .length,
+      idPartidaAtiva: () => ativa.isEmpty ? null : ativa.first.id,
+      totalPartidasCanceladas: partidasDoAnuncio
+          .where((p) => p.status == StatusPartida.cancelada)
+          .length,
+    );
+  }
 
   ItemReferencia _ref(List<ItemReferencia> lista, int? id) =>
       lista.firstWhere((i) => i.id == id, orElse: () => lista.first);
@@ -736,10 +753,13 @@ class _DemoAnuncios implements AnuncioRepository {
               f.idNivelTecnico == null ||
               a.nivelTecnico?.id == f.idNivelTecnico,
         )
+        // Como a API: cidade inteira e UF; perto = cidade e UF do meu time.
         .where(
-          (a) =>
-              f.cidade == null ||
-              a.cidade.toLowerCase().startsWith(f.cidade!.toLowerCase()),
+          (a) => f.pertoDoMeuTime
+              ? _mesmaCidade(a.cidade, db.meuTime.cidade) &&
+                    a.siglaEstado == db.meuTime.siglaEstado
+              : (f.cidade == null || _mesmaCidade(a.cidade, f.cidade!)) &&
+                    (f.siglaEstado == null || a.siglaEstado == f.siglaEstado),
         )
         .where(
           (a) =>
@@ -766,14 +786,15 @@ class _DemoAnuncios implements AnuncioRepository {
     ),
   );
 
+  /// Como a API: todos os anúncios não excluídos do meu time (inclusive
+  /// encerrados e expirados), do jogo mais recente ao mais antigo.
   @override
-  Future<List<AnuncioPartida>> listarDoMeuTime() async => db.anuncios
-      .where(
-        (a) =>
-            a.time.id == db.meuTime.id && a.status != StatusAnuncio.encerrado,
-      )
-      .map(db.comContagem)
-      .toList();
+  Future<List<AnuncioPartida>> listarDoMeuTime() async =>
+      db.anuncios
+          .where((a) => a.time.id == db.meuTime.id)
+          .map(db.comContagem)
+          .toList()
+        ..sort((a, b) => b.dataHoraInicio.compareTo(a.dataHoraInicio));
 
   @override
   Future<AnuncioPartida> criar(RascunhoAnuncio dados) async {
@@ -792,6 +813,9 @@ class _DemoAnuncios implements AnuncioRepository {
   @override
   Future<AnuncioPartida> atualizar(String id, RascunhoAnuncio dados) async {
     final i = _indice(id);
+    if (!db.anuncios[i].podeEditar) {
+      throw StateError('Anúncio encerrado ou expirado não pode ser editado.');
+    }
     db.anuncios[i] = db.deRascunho(id, dados, status: db.anuncios[i].status);
     return db.comContagem(db.anuncios[i]);
   }
@@ -799,15 +823,21 @@ class _DemoAnuncios implements AnuncioRepository {
   @override
   Future<AnuncioPartida> alterarStatus(String id, StatusAnuncio status) async {
     final i = _indice(id);
-    if (db.anuncios[i].status == StatusAnuncio.encerrado) {
-      throw StateError('Anúncio com partida confirmada não pode ser reaberto.');
+    if (!db.anuncios[i].podeEditar) {
+      throw StateError('Transição de status do anúncio não permitida.');
     }
     db.anuncios[i] = db.anuncios[i].copyWith(status: status);
     return db.comContagem(db.anuncios[i]);
   }
 
   @override
-  Future<void> excluir(String id) async => db.anuncios.removeAt(_indice(id));
+  Future<void> excluir(String id) async {
+    final i = _indice(id);
+    if (db.comContagem(db.anuncios[i]).temPartidaAtiva) {
+      throw StateError('Anúncio com partida confirmada não pode ser excluído.');
+    }
+    db.anuncios.removeAt(i);
+  }
 }
 
 class _DemoSolicitacoes implements SolicitacaoRepository {
@@ -884,6 +914,16 @@ class _DemoSolicitacoes implements SolicitacaoRepository {
         );
 
   @override
+  Future<List<SolicitacaoConfronto>> listarDoAnuncio(String idAnuncio) async {
+    final anuncio = db.anuncios.where((a) => a.id == idAnuncio);
+    if (anuncio.isEmpty || anuncio.first.time.id != db.meuTime.id) {
+      _naoEncontrado('Anúncio');
+    }
+    return db.solicitacoes.where((s) => s.anuncio.id == idAnuncio).toList()
+      ..sort((a, b) => a.dataSolicitacao.compareTo(b.dataSolicitacao));
+  }
+
+  @override
   Future<SolicitacaoConfronto> obter(String id) async =>
       db.solicitacoes[_indice(id)];
 
@@ -935,6 +975,10 @@ class _DemoSolicitacoes implements SolicitacaoRepository {
       throw StateError(
         'Somente o capitão do time anunciante aceita o desafio.',
       );
+    }
+    final doAnuncio = db.anuncios.where((a) => a.id == s.anuncio.id);
+    if (doAnuncio.isNotEmpty && !doAnuncio.first.aceitaSolicitacoes) {
+      throw StateError('Este anúncio não aceita mais confirmações.');
     }
     s = _com(s, confAnunciante: true, confSolicitante: true);
     final partida = Partida(
@@ -1090,10 +1134,18 @@ class _DemoPartidas implements PartidaRepository {
   Future<Partida> obter(String id) async => db.partidas[_indice(id)];
 
   @override
-  Future<Partida> cancelar(String id, {String? motivo}) async {
+  Future<CancelamentoPartida> cancelar(
+    String id, {
+    String? motivo,
+    bool reabrirAnuncio = true,
+  }) async {
     final i = _indice(id);
     final p = db.partidas[i];
-    return db.partidas[i] = Partida(
+    if (!_minha(p)) _naoEncontrado('Partida');
+    if (p.status != StatusPartida.confirmada) {
+      throw StateError('Somente partidas confirmadas podem ser canceladas.');
+    }
+    final cancelada = db.partidas[i] = Partida(
       id: p.id,
       idAnuncio: p.idAnuncio,
       idSolicitacao: p.idSolicitacao,
@@ -1107,6 +1159,24 @@ class _DemoPartidas implements PartidaRepository {
       siglaEstado: p.siglaEstado,
       status: StatusPartida.cancelada,
     );
+    // Mesma regra de proc_cancelar_partida: antes do início, o anúncio volta a
+    // aceitar desafios, salvo se o anunciante pediu para não reabrir (o pedido
+    // do desafiante não vale). A solicitação aceita continua confirmada.
+    final souAnunciante = p.timeAnunciante.id == db.meuTime.id;
+    final ia = db.anuncios.indexWhere((a) => a.id == p.idAnuncio);
+    final reabrir =
+        ia >= 0 &&
+        db.anuncios[ia].status == StatusAnuncio.encerrado &&
+        db.anuncios[ia].dataHoraInicio.isAfter(DateTime.now()) &&
+        (reabrirAnuncio || !souAnunciante) &&
+        !db.partidas.any(
+          (o) =>
+              o.idAnuncio == p.idAnuncio && o.status != StatusPartida.cancelada,
+        );
+    if (reabrir) {
+      db.anuncios[ia] = db.anuncios[ia].copyWith(status: StatusAnuncio.ativo);
+    }
+    return CancelamentoPartida(partida: cancelada, anuncioReaberto: reabrir);
   }
 
   @override
@@ -1194,4 +1264,20 @@ class _DemoLocais implements LocalRepository {
   @override
   Future<LocaisDaCidade> daCidade(String siglaEstado, String cidade) async =>
       const LocaisDaCidade([]);
+}
+
+/// Mesma cidade, sem diferenciar maiúsculas, acentos e espaços (como a
+/// collation da API).
+bool _mesmaCidade(String a, String b) {
+  String normal(String s) => s
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp('[áàâãä]'), 'a')
+      .replaceAll(RegExp('[éèêë]'), 'e')
+      .replaceAll(RegExp('[íìîï]'), 'i')
+      .replaceAll(RegExp('[óòôõö]'), 'o')
+      .replaceAll(RegExp('[úùûü]'), 'u')
+      .replaceAll('ç', 'c');
+  return normal(a) == normal(b);
 }

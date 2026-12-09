@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import '../core/formatters.dart';
 import '../models/anuncio_partida.dart';
 import '../models/referencia.dart';
+import '../services/municipios.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/carregador.dart';
+import '../widgets/campo_cidade.dart';
+import '../widgets/campos_data_hora.dart';
 import '../widgets/common.dart';
 
 /// Filtros escolhidos na busca. Guardado pelo AppShell para sobreviver à
@@ -17,10 +20,17 @@ class FiltrosBusca {
     this.idCategoriaEtaria,
     this.idNivelTecnico,
     this.data,
+    this.siglaEstado = '',
     this.cidade = '',
     this.horario = '',
   });
-  final String texto, cidade, horario;
+
+  /// [cidade] é sempre o nome oficial de um município de [siglaEstado]
+  /// (escolhido na lista): cidade e UF vão juntas para evitar homônimos.
+  final String texto, siglaEstado, cidade;
+
+  /// "HH:mm" (24 h) ou vazio.
+  final String horario;
   final int? idModalidade, idCategoriaEtaria, idNivelTecnico;
   final DateTime? data;
 
@@ -30,9 +40,66 @@ class FiltrosBusca {
     idCategoriaEtaria: idCategoriaEtaria,
     idNivelTecnico: idNivelTecnico,
     data: data,
+    siglaEstado: siglaEstado.isEmpty ? null : siglaEstado,
     cidade: cidade.isEmpty ? null : cidade,
     horario: horario.isEmpty ? null : horario,
   );
+
+  /// Horário escolhido, para o relógio.
+  TimeOfDay? get hora => horario.isEmpty
+      ? null
+      : TimeOfDay(
+          hour: int.parse(horario.substring(0, 2)),
+          minute: int.parse(horario.substring(3, 5)),
+        );
+
+  /// Filtros da folha (data, horário, estado, cidade, nível) limpos; a busca
+  /// por texto e o tipo de jogo ficam fora da folha e são mantidos.
+  FiltrosBusca semFiltrosDaFolha() =>
+      FiltrosBusca(texto: texto, idModalidade: idModalidade);
+
+  FiltrosBusca copia({
+    String? texto,
+    int? Function()? idModalidade,
+    int? Function()? idNivelTecnico,
+    DateTime? Function()? data,
+    String? siglaEstado,
+    String? cidade,
+    String? horario,
+  }) => FiltrosBusca(
+    texto: texto ?? this.texto,
+    idModalidade: idModalidade != null ? idModalidade() : this.idModalidade,
+    idCategoriaEtaria: idCategoriaEtaria,
+    idNivelTecnico: idNivelTecnico != null
+        ? idNivelTecnico()
+        : this.idNivelTecnico,
+    data: data != null ? data() : this.data,
+    siglaEstado: siglaEstado ?? this.siglaEstado,
+    cidade: cidade ?? this.cidade,
+    horario: horario ?? this.horario,
+  );
+
+  /// Local escolhido, para exibir: "Toledo, PR", "PR" ou vazio.
+  String get localTexto =>
+      cidade.isNotEmpty ? '$cidade, $siglaEstado' : siglaEstado;
+
+  (String, int?, int?, int?, DateTime?, String, String, String) get _campos => (
+    texto,
+    idModalidade,
+    idCategoriaEtaria,
+    idNivelTecnico,
+    data,
+    siglaEstado,
+    cidade,
+    horario,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is FiltrosBusca && other._campos == _campos;
+
+  @override
+  int get hashCode => _campos.hashCode;
 }
 
 class DiscoverScreen extends StatefulWidget {
@@ -55,10 +122,8 @@ class DiscoverScreen extends StatefulWidget {
 class _DiscoverScreenState extends State<DiscoverScreen> {
   late FiltrosBusca f = widget.filtros;
   late final texto = TextEditingController(text: f.texto);
-  // Vivem com a tela: a folha de filtros ainda os usa durante a animação de fechar.
-  final dataController = TextEditingController();
+  // Vive com a tela: a folha de filtros ainda o usa durante a animação de fechar.
   final cidadeController = TextEditingController();
-  final horarioController = TextEditingController();
   Future<List<AnuncioPartida>>? _resultados;
   Timer? _debounce;
 
@@ -72,9 +137,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   void dispose() {
     _debounce?.cancel();
     texto.dispose();
-    dataController.dispose();
     cidadeController.dispose();
-    horarioController.dispose();
     super.dispose();
   }
 
@@ -101,24 +164,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
-  FiltrosBusca _com({
-    String? texto,
-    int? Function()? modalidade,
-    int? Function()? categoria,
-    int? Function()? nivel,
-    DateTime? Function()? data,
-    String? cidade,
-    String? horario,
-  }) => FiltrosBusca(
-    cidade: cidade ?? f.cidade,
-    horario: horario ?? f.horario,
-    texto: texto ?? f.texto,
-    idModalidade: modalidade != null ? modalidade() : f.idModalidade,
-    idCategoriaEtaria: categoria != null ? categoria() : f.idCategoriaEtaria,
-    idNivelTecnico: nivel != null ? nivel() : f.idNivelTecnico,
-    data: data != null ? data() : f.data,
-  );
-
   String _nome(List<ItemReferencia> lista, int? id, String todos) =>
       lista.where((i) => i.id == id).map((i) => i.nome).firstOrNull ?? todos;
 
@@ -135,7 +180,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         ),
         TextField(
           controller: texto,
-          onChanged: (v) => _aplicar(_com(texto: v), imediato: false),
+          onChanged: (v) => _aplicar(f.copia(texto: v), imediato: false),
           decoration: const InputDecoration(
             prefixIcon: Icon(Icons.search),
             hintText: 'Busque um time, cidade ou região',
@@ -159,7 +204,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               ChipFiltro(
                 nome,
                 selecionado: f.idModalidade == id,
-                onTap: () => _aplicar(_com(modalidade: () => id)),
+                onTap: () => _aplicar(f.copia(idModalidade: () => id)),
               ),
           ],
         ),
@@ -198,7 +243,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               _nome(refs.niveisTecnicos, f.idNivelTecnico, 'Todos os níveis'),
             ),
             if (dataTexto != null) TagPill(dataTexto),
-            if (f.cidade.isNotEmpty) TagPill(f.cidade),
+            if (f.localTexto.isNotEmpty) TagPill(f.localTexto),
             if (f.horario.isNotEmpty) TagPill('A partir de ${f.horario}'),
           ],
         ),
@@ -254,12 +299,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
-  void _showFilters(Referencias refs) {
-    int? draftNivel = f.idNivelTecnico;
-    dataController.text = f.data == null ? '' : Formatos.dataNumerica(f.data!);
+  /// Folha de filtros. Começa com os filtros aplicados e, ao fechar (por
+  /// "Aplicar", "Limpar", arrastando ou tocando fora), aplica o que está nela:
+  /// o que a tela mostra é sempre o que a busca usa, e reabrir a folha traz
+  /// tudo de volta.
+  Future<void> _showFilters(Referencias refs) async {
+    var rascunho = f;
     cidadeController.text = f.cidade;
-    horarioController.text = f.horario;
-    showModalBottomSheet<void>(
+    final formulario = GlobalKey<FormState>();
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -271,110 +319,131 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             20,
             MediaQuery.viewInsetsOf(context).bottom + 24,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Filtrar jogos',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Data disponível',
-                  hintText: 'Ex.: 18/07/2026',
-                ),
-                keyboardType: TextInputType.datetime,
-                controller: dataController,
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Horário a partir de',
-                  hintText: 'Ex.: 16:00',
-                ),
-                keyboardType: TextInputType.datetime,
-                controller: horarioController,
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Cidade',
-                  hintText: 'Ex.: São Paulo',
-                ),
-                controller: cidadeController,
-              ),
-              // Sem filtro de categoria: os anúncios novos não têm categoria.
-              const SizedBox(height: 10),
-              DropdownButtonFormField<int?>(
-                initialValue: draftNivel,
-                decoration: const InputDecoration(labelText: 'Nível do time'),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('Todos')),
-                  for (final n in refs.niveisTecnicos)
-                    DropdownMenuItem(value: n.id, child: Text(n.nome)),
+          child: Form(
+            key: formulario,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Filtrar jogos',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
+                  ),
+                  const SizedBox(height: 14),
+                  CampoData(
+                    rotulo: 'Data disponível',
+                    tituloCalendario: 'Data do jogo',
+                    valor: rascunho.data,
+                    podeLimpar: true,
+                    onChanged: (v) =>
+                        update(() => rascunho = rascunho.copia(data: () => v)),
+                  ),
+                  const SizedBox(height: 10),
+                  CampoHorario(
+                    rotulo: 'Horário a partir de',
+                    tituloRelogio: 'Jogos a partir de',
+                    valor: rascunho.hora,
+                    podeLimpar: true,
+                    onChanged: (v) => update(
+                      () => rascunho = rascunho.copia(
+                        horario: v == null ? '' : textoHorario(v),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  // Cidade sempre com o estado: há municípios com o mesmo nome
+                  // em estados diferentes.
+                  DropdownButtonFormField<String>(
+                    initialValue: rascunho.siglaEstado,
+                    decoration: const InputDecoration(labelText: 'Estado'),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('Todos')),
+                      for (final s in refs.estados)
+                        DropdownMenuItem(value: s.sigla, child: Text(s.sigla)),
+                    ],
+                    onChanged: (v) => update(() {
+                      if ((v ?? '') != rascunho.siglaEstado) {
+                        cidadeController.clear();
+                      }
+                      rascunho = rascunho.copia(
+                        siglaEstado: v ?? '',
+                        cidade: '',
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 10),
+                  CampoCidade(
+                    controller: cidadeController,
+                    siglaEstado: rascunho.siglaEstado.isEmpty
+                        ? null
+                        : rascunho.siglaEstado,
+                    obrigatoria: false,
+                  ),
+                  // Sem filtro de categoria: os anúncios novos não têm categoria.
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int?>(
+                    initialValue: rascunho.idNivelTecnico,
+                    decoration: const InputDecoration(
+                      labelText: 'Nível do time',
+                    ),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('Todos')),
+                      for (final n in refs.niveisTecnicos)
+                        DropdownMenuItem(value: n.id, child: Text(n.nome)),
+                    ],
+                    onChanged: (v) => update(
+                      () => rascunho = rascunho.copia(idNivelTecnico: () => v),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Fonte grande: "Aplicar" desce para a linha de baixo, sem transbordar.
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      runSpacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () {
+                            rascunho = rascunho.semFiltrosDaFolha();
+                            cidadeController.clear();
+                            Navigator.pop(context);
+                          },
+                          child: const Text('Limpar filtros'),
+                        ),
+                        FilledButton(
+                          onPressed: () {
+                            // Cidade digitada e não escolhida da lista: avisa
+                            // em vez de aplicar algo diferente do que se vê.
+                            if (formulario.currentState?.validate() ?? true) {
+                              Navigator.pop(context);
+                            }
+                          },
+                          child: const Text('Aplicar filtros'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
-                onChanged: (v) => update(() => draftNivel = v),
               ),
-              const SizedBox(height: 14),
-              // Fonte grande: "Aplicar" desce para a linha de baixo, sem transbordar.
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  runSpacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        _aplicar(
-                          _com(
-                            categoria: () => null,
-                            nivel: () => null,
-                            data: () => null,
-                            cidade: '',
-                            horario: '',
-                          ),
-                        );
-                      },
-                      child: const Text('Limpar filtros'),
-                    ),
-                    FilledButton(
-                      onPressed: () {
-                        final data = Formatos.lerDataHora(
-                          dataController.text,
-                          '00:00',
-                        );
-                        final horario = horarioController.text.trim();
-                        // Horário inválido é ignorado, como a data.
-                        final horarioValido =
-                            Formatos.lerDataHora('01/01/2000', horario) != null;
-                        final cidade = cidadeController.text.trim();
-                        Navigator.pop(context);
-                        _aplicar(
-                          _com(
-                            categoria: () => null,
-                            nivel: () => draftNivel,
-                            data: () => data,
-                            cidade: cidade,
-                            horario: horarioValido
-                                ? horario.padLeft(5, '0')
-                                : '',
-                          ),
-                        );
-                      },
-                      child: const Text('Aplicar filtros'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
+    if (!mounted) return;
+    // A cidade aplicada é sempre o nome oficial da UF escolhida. Fechada sem
+    // "Aplicar" com uma cidade que não está na lista: mantém a anterior.
+    final uf = rascunho.siglaEstado;
+    final digitada = cidadeController.text.trim();
+    final cidade = digitada.isEmpty || uf.isEmpty
+        ? ''
+        : Municipios.carregado?.oficial(uf, digitada) ??
+              (uf == f.siglaEstado ? f.cidade : '');
+    final novo = rascunho.copia(cidade: cidade);
+    if (novo != f) _aplicar(novo);
   }
 
   void _clear() {

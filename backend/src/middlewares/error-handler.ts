@@ -19,8 +19,8 @@ const MENSAGENS_UNICIDADE: Record<string, string> = {
   un_usuarios_email: 'Este e-mail já está cadastrado.',
   un_times_capitao: 'Este capitão já possui um time.',
   un_solicitacoes_confronto_pendente: 'Seu time já tem uma solicitação pendente para este anúncio.',
-  un_solicitacoes_confronto_confirmada: 'Este anúncio já tem uma partida confirmada.',
-  un_partidas_anuncio: 'Este anúncio já tem uma partida confirmada.',
+  // Uma partida ativa (confirmada ou realizada) por anúncio; as canceladas ficam no histórico.
+  un_partidas_anuncio_ativa: 'Este anúncio já tem uma partida confirmada.',
   un_avaliacoes_partida_avaliador: 'Seu time já avaliou esta partida.',
 };
 

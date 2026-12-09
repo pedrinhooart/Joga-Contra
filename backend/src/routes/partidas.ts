@@ -5,7 +5,7 @@ import { ApiError } from '../middlewares/error-handler.js';
 import { avaliacaoSchema, cancelamentoPartidaSchema } from '../schemas/api.js';
 import { id, paginacao } from '../schemas/common.js';
 import { listarPartidas, obterPartida, proximaPartida } from '../services/consultas.js';
-import { consultar, emTransacao, limiteSql, uuid } from '../services/helpers.js';
+import { consultar, emTransacao, limiteSql, repetirEmImpasse, uuid } from '../services/helpers.js';
 
 export const partidasRouter = Router();
 partidasRouter.use(requireAuth);
@@ -28,11 +28,17 @@ partidasRouter.get('/:idPartida', async (req, res) => {
 
 partidasRouter.patch('/:idPartida/cancelar', async (req, res) => {
   const idPartida = id.parse(req.params.idPartida);
-  const { motivo } = cancelamentoPartidaSchema.parse(req.body ?? {});
+  const { motivo, reabrirAnuncio } = cancelamentoPartidaSchema.parse(req.body ?? {});
   const idTime = meuTime(req);
   await obterPartida(pool, idPartida, idTime);
-  await pool.execute('CALL proc_cancelar_partida(?, ?, ?)', [idPartida, req.auth!.idUsuario, motivo]);
-  res.json({ data: await obterPartida(pool, idPartida, idTime) });
+  // O procedimento cancela, reabre o anúncio quando permitido (antes do início,
+  // não excluído, sem outra partida ativa) e avisa os dois capitães, numa
+  // transação. Cancelar de novo: 409, sem mudar nada nem duplicar avisos.
+  const [conjuntos] = (await repetirEmImpasse(() =>
+    pool.query('CALL proc_cancelar_partida(?, ?, ?, ?)', [idPartida, req.auth!.idUsuario, motivo, reabrirAnuncio]),
+  )) as any;
+  const anuncioReaberto = Boolean(conjuntos?.[0]?.[0]?.anuncio_reaberto);
+  res.json({ data: await obterPartida(pool, idPartida, idTime), meta: { anuncioReaberto } });
 });
 
 // Avaliação e notas na mesma transação; todos os critérios ativos são obrigatórios.

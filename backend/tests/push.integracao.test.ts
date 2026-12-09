@@ -170,6 +170,7 @@ describe.runIf(ativo)('push: dispositivos e fila de envio', () => {
       titulo: 'Novo desafio recebido',
       corpo: expect.stringContaining('demonstrou interesse no seu jogo'),
       dados: { idNotificacao, tipo: 'solicitacao_recebida', referenciaTipo: 'solicitacao', referenciaId: idSolicitacao },
+      entrega: { prioridade: 'high', canal: 'joga_contra_avisos', validadeS: 86400 },
     });
     expect(JSON.stringify(mensagem)).not.toMatch(/@|senha|token/i);
     expect(await envio(idNotificacao)).toMatchObject({ status: 'enviado', tentativas: 1, dispositivos_enviados: 2 });

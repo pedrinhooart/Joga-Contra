@@ -281,27 +281,31 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
   it('horário: 21:00 do anúncio aparece 21:00 para todos (cenário Arena Biase)', async () => {
     const dono = await novoCapitao('Vilson Homologação');
     const desafiante = await novoCapitao('Joga Homologação');
+    // Data futura (uma data fixa vence e o anúncio passa a ser recusado). Dia
+    // seguinte calculado em UTC para a virada de 21:00 (Brasília) = 00:00 UTC.
+    const dia = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const diaSeguinte = new Date(Date.parse(`${dia}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     const marca = `Biase${randomUUID().slice(0, 8)}`;
     const criado = await api(dono).post('/anuncios').send({
       ...dadosAnuncio({ cidade: 'Cascavel', siglaEstado: 'PR', nomeLocal: `Arena ${marca}` }),
       dataHoraInicio: undefined,
-      dataHoraLocal: '2026-11-26T21:00',
+      dataHoraLocal: `${dia}T21:00`,
     });
     expect(criado.status).toBe(201);
-    const local = { dataHoraLocal: '2026-11-26T21:00:00', fusoHorario: 'America/Sao_Paulo' };
+    const local = { dataHoraLocal: `${dia}T21:00:00`, fusoHorario: 'America/Sao_Paulo' };
     expect(criado.body.data).toMatchObject(local);
-    // No banco: o instante certo (21:00 em Brasília = 00:00 UTC do dia 27).
+    // No banco: o instante certo (21:00 em Brasília = 00:00 UTC do dia seguinte).
     const [[gravado]] = await pool.query(
       "SELECT DATE_FORMAT(data_hora_inicio, '%Y-%m-%d %H:%i') d FROM anuncios_partidas WHERE id_anuncio = ?",
       [criado.body.data.idAnuncio],
     );
-    expect(gravado.d).toBe('2026-11-27 00:00');
+    expect(gravado.d).toBe(`${diaSeguinte} 00:00`);
 
     // O desafiante vê 21:00 na busca e nos detalhes, e os filtros usam o horário local.
     const busca = (f: string) => api(desafiante).get(`/anuncios?limite=100&texto=${marca}${f}`);
     expect((await busca('')).body.data[0]).toMatchObject(local);
-    expect((await busca('&data=2026-11-26&horario=21:00')).body.data).toHaveLength(1);
-    expect((await busca('&data=2026-11-27')).body.data).toHaveLength(0);
+    expect((await busca(`&data=${dia}&horario=21:00`)).body.data).toHaveLength(1);
+    expect((await busca(`&data=${diaSeguinte}`)).body.data).toHaveLength(0);
     expect((await busca('&horario=21:01')).body.data).toHaveLength(0);
     expect((await api(desafiante).get(`/anuncios/${criado.body.data.idAnuncio}`)).body.data).toMatchObject(local);
 
@@ -746,13 +750,16 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     expect((await api(dono).delete(`/anuncios/${anuncio.idAnuncio}`)).status).toBe(409);
     expect((await api(dono).patch(`/anuncios/${anuncio.idAnuncio}/status`).send({ status: 'ativo' })).status).toBe(409);
 
-    // Cancelamento avisa o outro capitão; anúncio continua encerrado.
+    // Cancelamento avisa o outro capitão. Antes do jogo, o anúncio volta a
+    // receber desafios (Bloco 2); a solicitação aceita continua confirmada.
     expect((await api(estranho).patch(`/partidas/${idPartida}/cancelar`).send({})).status).toBe(404);
     const cancelada = await api(escolhido).patch(`/partidas/${idPartida}/cancelar`).send({ motivo: 'Chuva' });
     expect(cancelada.status).toBe(200);
     expect(cancelada.body.data.status).toBe('cancelada');
     expect((await api(dono).get('/notificacoes')).body.data.map((n: any) => n.tipo)).toContain('partida_cancelada');
-    expect((await api(dono).get(`/anuncios/${anuncio.idAnuncio}`)).body.data.status).toBe('encerrado');
+    expect(cancelada.body.meta).toEqual({ anuncioReaberto: true });
+    expect((await api(dono).get(`/anuncios/${anuncio.idAnuncio}`)).body.data.status).toBe('ativo');
+    expect((await api(dono).get(`/solicitacoes/${s1.idSolicitacao}`)).body.data.status).toBe('confirmada');
 
     // Chat 11: regra existente no cancelamento — a solicitação continua
     // confirmada, então a conversa segue só entre os dois capitães.

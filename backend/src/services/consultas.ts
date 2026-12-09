@@ -18,7 +18,17 @@ export const SELECT_ANUNCIO = `
          a.nome_local,
          a.endereco, a.latitude, a.longitude, a.valor_aluguel_por_time, a.descricao, a.status,
          (SELECT COUNT(*) FROM solicitacoes_confronto s
-           WHERE s.id_anuncio = a.id_anuncio AND s.status = 'pendente') AS total_solicitacoes
+           WHERE s.id_anuncio = a.id_anuncio AND s.status = 'pendente') AS total_solicitacoes,
+         -- Histórico do anúncio: todos os desafios recebidos, os aceitos (um por
+         -- partida, inclusive as canceladas), a partida ativa e as canceladas.
+         (SELECT COUNT(*) FROM solicitacoes_confronto s
+           WHERE s.id_anuncio = a.id_anuncio) AS total_recebidas,
+         (SELECT COUNT(*) FROM solicitacoes_confronto s
+           WHERE s.id_anuncio = a.id_anuncio AND s.status = 'confirmada') AS total_aceitas,
+         (SELECT p.id_partida FROM partidas p
+           WHERE p.id_anuncio = a.id_anuncio AND p.chave_ativa = 1) AS id_partida_ativa,
+         (SELECT COUNT(*) FROM partidas p
+           WHERE p.id_anuncio = a.id_anuncio AND p.status = 'cancelada') AS total_partidas_canceladas
     FROM anuncios_partidas a
     JOIN times t ON t.id_time = a.id_time
     JOIN usuarios u ON u.id_usuario = t.id_capitao

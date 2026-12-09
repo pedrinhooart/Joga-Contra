@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import { pool } from '../config/db.js';
 import { horarioLocal } from './fuso.js';
 import { consultar, dataSql, emTransacao, type Linha } from './helpers.js';
+import { acordarFilaPush } from './push.js';
 import { criarNotificacao } from './notificacoes.js';
 
 /**
@@ -194,7 +195,10 @@ export function agendarLembretes(intervaloMs = 60_000) {
     try {
       const r = await processarLembretes();
       const total = Object.values(r).reduce((a, b) => a + b, 0);
-      if (total) console.log(`Lembretes de jogo: ${total} partida(s) avisada(s).`);
+      if (total) {
+        console.log(`Lembretes de jogo: ${total} partida(s) avisada(s).`);
+        void acordarFilaPush();
+      }
     } catch (erro: any) {
       console.error(`Lembretes: verificação falhou (${erro?.code ?? 'erro'}).`);
     } finally {

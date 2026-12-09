@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joga_contra/main.dart';
 import 'package:joga_contra/repositories/demo/demo_repositories.dart';
+import 'package:joga_contra/services/municipios.dart';
 import 'package:joga_contra/state/app_state.dart';
 
 Future<void> _abrirApp(WidgetTester tester) async {
+  await tester.runAsync(Municipios.carregar);
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -118,6 +120,16 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Filtros'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    // Tela baixa: o menu de estados rola até o SP.
+    await tester.scrollUntilVisible(
+      find.text('SP'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('SP').last);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Cidade'),

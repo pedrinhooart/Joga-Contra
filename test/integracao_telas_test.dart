@@ -318,7 +318,7 @@ void main() {
     skip: _url.isEmpty,
     (tester) async {
       // Alta para a lista inteira ser montada; larga pela fonte dos testes.
-      tester.view.physicalSize = const Size(600, 2000);
+      tester.view.physicalSize = const Size(600, 2800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -374,15 +374,20 @@ void main() {
 
       // Próxima sincronização (a cada 30 s): a lista se atualiza sozinha.
       await tester.pump(const Duration(seconds: 31));
-      await _esperarTexto(tester, find.text('Encerrada'));
-      expect(find.text('Encerrada'), findsNWidgets(2)); // B e C
+      await _esperarTexto(tester, find.text('Encerrado'));
+      expect(find.text('Encerrado'), findsNWidgets(2)); // B e C
+      // O motivo aparece no próprio cartão de Meus Desafios.
+      expect(
+        find.textContaining('já tem partida confirmada neste dia e horário'),
+        findsNWidgets(2),
+      );
       expect(find.text('Confirmado'), findsOneWidget); // A, já como partida
       expect(find.text('Aguardando aceite'), findsOneWidget); // D, 19:00
       expect(find.text('Ver partida'), findsOneWidget);
 
       // Um desafio encerrado: motivo à vista, sem aceite e sem chat.
       final cartao = find.ancestor(
-        of: find.text('Encerrada').first,
+        of: find.text('Encerrado').first,
         matching: find.byType(Panel),
       );
       await tester.tap(

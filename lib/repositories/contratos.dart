@@ -67,6 +67,10 @@ abstract interface class SolicitacaoRepository {
   /// desafios" = solicitante).
   Future<List<SolicitacaoConfronto>> listarDoMeuTime({PapelSolicitacao? papel});
 
+  /// Todas as solicitações recebidas por um anúncio do meu time (histórico
+  /// completo, da mais antiga à mais recente). Só o dono do anúncio.
+  Future<List<SolicitacaoConfronto>> listarDoAnuncio(String idAnuncio);
+
   /// Sincronização leve: registra a entrega das mensagens recebidas e devolve
   /// quantas ainda não foram lidas, com a versão das solicitações e partidas.
   Future<Sincronizacao> sincronizar();
@@ -101,7 +105,14 @@ abstract interface class PartidaRepository {
   Future<List<Partida>> listarDoMeuTime();
   Future<Partida?> proximaDoMeuTime();
   Future<Partida> obter(String idPartida);
-  Future<Partida> cancelar(String idPartida, {String? motivo});
+
+  /// Cancelada antes do início, a API reabre o anúncio para novos desafios.
+  /// [reabrirAnuncio] = false só vale para o capitão do time anunciante.
+  Future<CancelamentoPartida> cancelar(
+    String idPartida, {
+    String? motivo,
+    bool reabrirAnuncio = true,
+  });
   Future<void> avaliar(NovaAvaliacao avaliacao);
   Future<List<AvaliacaoRecebida>> avaliacoesDoTime(String idTime);
 }

@@ -12,7 +12,7 @@ import 'package:joga_contra/widgets/common.dart';
 Future<AppState> _abrirApp(WidgetTester tester) async {
   // Alta para a lista inteira ser montada; larga porque a fonte de teste
   // (Ahem) é bem mais larga que a do app (telas_tamanhos_test usa a real).
-  tester.view.physicalSize = const Size(600, 1800);
+  tester.view.physicalSize = const Size(600, 2600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -103,14 +103,19 @@ void main() {
             .selecionado,
         isTrue,
       );
-      // a-uniao (ativo, sem adversário), a-uniao-antigo (virou a partida
-      // confirmada) e a partida já realizada de um anúncio do União.
-      expect(find.text('Ver anúncio'), findsOneWidget);
-      expect(find.text('Aguardando adversário'), findsOneWidget);
+      // a-uniao (ativo, sem adversário), a-uniao-antigo (encerrado, com a
+      // partida confirmada) e a partida já realizada de um anúncio do União.
+      // Os encerrados continuam na lista (histórico), com o status real.
+      expect(find.text('Ver anúncio'), findsNWidgets(2));
+      expect(find.text('Disponível'), findsOneWidget);
       expect(find.text('Ver partida'), findsOneWidget);
-      expect(find.text('Confirmado'), findsOneWidget);
+      expect(find.text('Partida confirmada'), findsOneWidget);
       expect(find.text('Avaliar'), findsOneWidget);
       expect(find.text('Realizado'), findsOneWidget);
+      // Contadores de desafios em cada anúncio.
+      expect(find.text('Recebidos'), findsNWidgets(2));
+      expect(find.text('Pendentes'), findsNWidgets(2));
+      expect(find.text('Aceitos'), findsNWidgets(2));
       // Anúncios de outros times e desafios enviados não aparecem aqui.
       expect(find.text('Ver solicitação'), findsNothing);
       for (final outro in [
@@ -169,13 +174,14 @@ void main() {
       await _filtro(tester, 'Meus Desafios');
       expect(find.text('Ver solicitação'), findsOneWidget);
       expect(find.text('Aguardando aceite'), findsOneWidget);
-      expect(find.text('Cancelada'), findsNothing);
+      expect(find.text('Desafio cancelado'), findsNothing);
 
       // O desafio mais recente foi cancelado: a lista mostra o novo estado.
       await repos.cancelar(nova.id);
       await _filtro(tester, 'Meus Anúncios');
       await _filtro(tester, 'Meus Desafios');
-      expect(find.text('Cancelada'), findsOneWidget);
+      expect(find.text('Desafio cancelado'), findsOneWidget);
+      expect(find.text('O desafio foi retirado.'), findsOneWidget);
       expect(find.text('Ver solicitação'), findsOneWidget);
     });
 
@@ -197,7 +203,7 @@ void main() {
       await tester.pump(const Duration(seconds: 21));
       await tester.pumpAndSettle();
       expect(find.text('Aguardando aceite'), findsNothing);
-      expect(find.text('Cancelada'), findsOneWidget);
+      expect(find.text('Desafio cancelado'), findsOneWidget);
     });
 
     testWidgets('Meus Anúncios mostra a partida depois do aceite', (
@@ -205,15 +211,15 @@ void main() {
     ) async {
       final state = await _abrirApp(tester);
       await _abrirMeusJogos(tester);
-      expect(find.text('Aguardando adversário'), findsOneWidget);
+      expect(find.text('Disponível'), findsOneWidget);
 
       // O União aceita o desafio do Vila Nova no anúncio a-uniao.
       await state.repositorios.solicitacoes.confirmar('s-vila');
       await _filtro(tester, 'Meus Desafios');
       await _filtro(tester, 'Meus Anúncios');
-      expect(find.text('Ver anúncio'), findsNothing);
-      expect(find.text('Aguardando adversário'), findsNothing);
-      expect(find.text('Confirmado'), findsNWidgets(2));
+      expect(find.text('Disponível'), findsNothing);
+      expect(find.text('Partida confirmada'), findsNWidgets(2));
+      expect(find.text('Ver partida'), findsNWidgets(2));
       expect(find.textContaining('Vila Nova Futsal'), findsOneWidget);
       // E o aceite recebido não vira "desafio" do União.
       await _filtro(tester, 'Meus Desafios');

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joga_contra/main.dart';
+import 'package:joga_contra/models/anuncio_partida.dart';
 import 'package:joga_contra/models/usuario.dart';
 import 'package:joga_contra/repositories/demo/demo_repositories.dart';
 import 'package:joga_contra/services/municipios.dart';
@@ -84,6 +85,20 @@ void main() {
             nomeTime: 'Associação Atlética Unidos da Vila Esperança FC',
             cidade: "Santa Bárbara d'Oeste",
             siglaEstado: 'SP',
+          ),
+        );
+        // Um anúncio do próprio time, com local longo, para os cartões de
+        // Meus Anúncios e o detalhe do anúncio.
+        await state.repositorios.anuncios.criar(
+          RascunhoAnuncio(
+            idModalidade: 1,
+            idNivelTecnico: 2,
+            dataHoraInicio: DateTime.now().add(const Duration(days: 3)),
+            duracaoMinutos: 90,
+            cidade: "Santa Bárbara d'Oeste",
+            siglaEstado: 'SP',
+            nomeLocal: 'Arena Poliesportiva Municipal Jardim Esperança',
+            endereco: 'Avenida Monte Castelo, 1234 - Jardim Esperança',
           ),
         );
         final raiz = GlobalKey();
@@ -181,6 +196,13 @@ void main() {
 
         await aba('Meus Jogos');
         await conferir('10_meus_anuncios');
+        await tester.ensureVisible(find.text('Ver anúncio').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Ver anúncio').first);
+        await conferir('10_meu_anuncio');
+        await rolarAteFim();
+        await conferir('10_meu_anuncio_fim');
+        await aba('Meus Jogos');
         await tester.tap(find.text('Meus Desafios'));
         await conferir('10_meus_desafios');
 

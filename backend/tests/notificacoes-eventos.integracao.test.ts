@@ -290,7 +290,7 @@ describe.runIf(ativo)('notificações dos eventos do Joga Contra', () => {
       {
         tipo: 'partida_cancelada',
         titulo: 'Jogo cancelado',
-        mensagem: `O jogo contra o time JOGA ${m}, previsto para ${quando(data)}, foi cancelado. Motivo: Chuva forte`,
+        mensagem: `O jogo contra o time JOGA ${m}, previsto para ${quando(data)}, foi cancelado. Motivo: Chuva forte. O anúncio voltou a receber desafios de outros times.`,
         chave_evento: `partida_cancelada:${idPartida}`,
         id_solicitacao: null,
         id_partida: idPartida,
@@ -352,7 +352,7 @@ describe.runIf(ativo)('notificações dos eventos do Joga Contra', () => {
     await expect(pool.query('CALL proc_confirmar_solicitacao(?, ?)', [s, estranho.idUsuario])).rejects.toMatchObject({
       code: 'ER_SIGNAL_EXCEPTION',
     });
-    await expect(pool.query('CALL proc_cancelar_partida(?, ?, NULL)', [randomUUID(), dono.idUsuario])).rejects.toMatchObject({
+    await expect(pool.query('CALL proc_cancelar_partida(?, ?, NULL, TRUE)', [randomUUID(), dono.idUsuario])).rejects.toMatchObject({
       code: 'ER_SIGNAL_EXCEPTION',
     });
     // Pedido para anúncio pausado: o banco recusa o pedido e os avisos não ficam.

@@ -14,7 +14,9 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/campo_cidade.dart';
 import '../widgets/campo_local.dart';
+import '../widgets/campos_data_hora.dart';
 import '../widgets/carregador.dart';
+import '../widgets/cartoes_jogo.dart';
 import '../widgets/common.dart';
 
 class CreateGameScreen extends StatefulWidget {
@@ -37,12 +39,6 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   late TimeOfDay? horario = e == null
       ? null
       : TimeOfDay.fromDateTime(e!.dataHoraInicio.toLocal());
-  late final data = TextEditingController(
-    text: dia == null ? '' : Formatos.dataNumerica(dia!),
-  );
-  late final hora = TextEditingController(
-    text: e == null ? '' : Formatos.hora(e!.dataHoraInicio),
-  );
   late final cidade = TextEditingController(text: e?.cidade ?? '');
   late final local = TextEditingController(text: e?.nomeLocal ?? '');
   late final taxa = TextEditingController(
@@ -82,7 +78,7 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
 
   @override
   void dispose() {
-    for (final c in [data, hora, cidade, local, taxa, observacoes]) {
+    for (final c in [cidade, local, taxa, observacoes]) {
       c.dispose();
     }
     super.dispose();
@@ -116,52 +112,6 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
           horario!.hour,
           horario!.minute,
         );
-
-  Future<void> _escolherData() async {
-    final hoje = DateUtils.dateOnly(DateTime.now());
-    final escolhido = await showDatePicker(
-      context: context,
-      initialDate: dia != null && !dia!.isBefore(hoje) ? dia! : hoje,
-      firstDate: hoje, // nada antes de hoje
-      lastDate: DateTime(hoje.year + 1, hoje.month, hoje.day),
-      helpText: 'Data da partida',
-      cancelText: 'Cancelar',
-      confirmText: 'OK',
-      fieldLabelText: 'Data',
-      fieldHintText: 'DD/MM/AAAA',
-      errorFormatText: 'Use o formato DD/MM/AAAA',
-      errorInvalidText: 'Escolha uma data de hoje em diante',
-    );
-    if (escolhido == null) return;
-    setState(() {
-      dia = escolhido;
-      data.text = Formatos.dataNumerica(escolhido);
-    });
-  }
-
-  Future<void> _escolherHorario() async {
-    final escolhido = await showTimePicker(
-      context: context,
-      initialTime: horario ?? const TimeOfDay(hour: 16, minute: 0),
-      helpText: 'Horário da partida',
-      cancelText: 'Cancelar',
-      confirmText: 'OK',
-      hourLabelText: 'Hora',
-      minuteLabelText: 'Minuto',
-      errorInvalidText: 'Horário inválido',
-      builder: (context, filho) => MediaQuery(
-        // Sempre 24 horas, independente da configuração do aparelho.
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: filho!,
-      ),
-    );
-    if (escolhido == null) return;
-    setState(() {
-      horario = escolhido;
-      hora.text =
-          '${escolhido.hour.toString().padLeft(2, '0')}:${escolhido.minute.toString().padLeft(2, '0')}';
-    });
-  }
 
   /// Duração fora da lista: horas e minutos, de 15 min a 10 h.
   Future<void> _outraDuracaoPersonalizada() async {
@@ -283,27 +233,15 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
             title: 'Quando e onde?',
             subtitle: 'O primeiro passo para uma partida marcada.',
           ),
-          TextFormField(
-            controller: data,
-            readOnly: true,
-            onTap: _escolherData,
-            decoration: const InputDecoration(
-              labelText: 'Data',
-              hintText: 'DD/MM/AAAA',
-              suffixIcon: Icon(Icons.calendar_today_outlined),
-            ),
+          CampoData(
+            valor: dia,
+            onChanged: (v) => setState(() => dia = v),
             validator: (_) => dia == null ? 'Escolha a data' : null,
           ),
           const SizedBox(height: 10),
-          TextFormField(
-            controller: hora,
-            readOnly: true,
-            onTap: _escolherHorario,
-            decoration: const InputDecoration(
-              labelText: 'Horário',
-              hintText: 'HH:mm',
-              suffixIcon: Icon(Icons.schedule),
-            ),
+          CampoHorario(
+            valor: horario,
+            onChanged: (v) => setState(() => horario = v),
             validator: (_) {
               if (horario == null) return 'Escolha o horário';
               final inicio = _inicio;
@@ -1102,28 +1040,20 @@ class _Balao extends StatelessWidget {
   );
 }
 
-/// Linha da tela "Meus jogos": anúncio aguardando, solicitação em negociação
-/// ou partida (confirmada, realizada, cancelada).
+/// Item da tela "Meus jogos": a data ordena a lista; o cartão já vem pronto.
 class _ItemJogo {
-  const _ItemJogo({
-    required this.status,
-    required this.adversario,
-    required this.data,
-    required this.acao,
-    required this.abrir,
-  });
-  final String status;
-  final ResumoTime? adversario;
+  const _ItemJogo(this.data, this.cartao);
   final DateTime data;
-  final String acao;
-  final VoidCallback abrir;
+  final Widget cartao;
 }
 
 /// "Meus Jogos": dois filtros, cada um buscado na API.
-/// - Meus Anúncios: anúncios do meu time (`/anuncios/meus`).
+/// - Meus Anúncios: anúncios do meu time (`/anuncios/meus`, inclusive os
+///   encerrados e expirados), com a partida ativa de cada um.
 /// - Meus Desafios: anúncios de outros times que eu desafiei
 ///   (`/solicitacoes/minhas?papel=solicitante`).
-/// Quando já existe partida, o item mostra o estado dela.
+/// Partidas sem anúncio ou solicitação na lista (histórico antigo, anúncio
+/// excluído) continuam aparecendo.
 class GamesScreen extends StatelessWidget {
   const GamesScreen({
     super.key,
@@ -1132,6 +1062,7 @@ class GamesScreen extends StatelessWidget {
     required this.onAnuncios,
     required this.onAnunciar,
     required this.onBuscar,
+    required this.onAbrirAnuncio,
     required this.onChat,
     required this.onPartida,
     required this.onAvaliar,
@@ -1139,6 +1070,7 @@ class GamesScreen extends StatelessWidget {
   final String tab;
   final ValueChanged<String> onTab;
   final VoidCallback onAnuncios, onAnunciar, onBuscar;
+  final ValueChanged<AnuncioPartida> onAbrirAnuncio;
   final ValueChanged<SolicitacaoConfronto> onChat;
   final ValueChanged<Partida> onPartida, onAvaliar;
 
@@ -1146,63 +1078,48 @@ class GamesScreen extends StatelessWidget {
   static const meusDesafios = 'Meus Desafios';
   static const tabs = [meusAnuncios, meusDesafios];
 
-  _ItemJogo _daPartida(Partida p, String idMeuTime) {
-    final avaliar =
-        p.status == StatusPartida.realizada && !p.avaliadaPeloMeuTime;
-    return _ItemJogo(
-      status: p.status.rotulo,
-      adversario: p.adversarioDe(idMeuTime),
-      data: p.dataHoraInicio,
-      acao: avaliar ? 'Avaliar' : 'Ver partida',
-      abrir: avaliar ? () => onAvaliar(p) : () => onPartida(p),
-    );
-  }
+  bool _avaliar(Partida p) =>
+      p.status == StatusPartida.realizada && !p.avaliadaPeloMeuTime;
 
-  /// Uma partida por anúncio (a cancelada só fica se não houver outra).
-  static Map<String, Partida> _partidaPorAnuncio(Iterable<Partida> partidas) {
-    final partidaDe = <String, Partida>{};
-    for (final p in partidas) {
-      final chave = p.idAnuncio ?? p.id;
-      final atual = partidaDe[chave];
-      if (atual != null &&
-          atual.status != StatusPartida.cancelada &&
-          p.status == StatusPartida.cancelada) {
-        continue;
-      }
-      partidaDe[chave] = p;
-    }
-    return partidaDe;
-  }
+  _ItemJogo _daPartida(Partida p, String idMeuTime) => _ItemJogo(
+    p.dataHoraInicio,
+    CartaoPartida(
+      partida: p,
+      idMeuTime: idMeuTime,
+      acao: _avaliar(p) ? 'Avaliar' : 'Ver partida',
+      onAcao: _avaliar(p) ? () => onAvaliar(p) : () => onPartida(p),
+    ),
+  );
 
   Future<List<_ItemJogo>> _anuncios(
     Repositorios repos,
     String idMeuTime,
   ) async {
-    // A API devolve os anúncios ainda abertos (ativo, pausado, expirado); os
-    // que viraram partida chegam pelas partidas em que o meu time anunciou.
     final anuncios = await repos.anuncios.listarDoMeuTime();
-    final partidas = await repos.partidas.listarDoMeuTime();
-    final partidaDe = _partidaPorAnuncio(
-      partidas.where((p) => p.timeAnunciante.id == idMeuTime),
-    );
-    final itens = <String, _ItemJogo>{
-      for (final e in partidaDe.entries) e.key: _daPartida(e.value, idMeuTime),
-    };
-    for (final a in anuncios) {
-      final p = partidaDe[a.id];
-      if (p != null && p.status != StatusPartida.cancelada) continue;
-      itens[a.id] = _ItemJogo(
-        status: switch (a.status) {
-          StatusAnuncio.ativo => 'Aguardando adversário',
-          _ => a.status.rotulo,
-        },
-        adversario: null,
-        data: a.dataHoraInicio,
-        acao: 'Ver anúncio',
-        abrir: onAnuncios,
-      );
-    }
-    return itens.values.toList();
+    final partidas = (await repos.partidas.listarDoMeuTime())
+        .where((p) => p.timeAnunciante.id == idMeuTime)
+        .toList();
+    final porId = {for (final p in partidas) p.id: p};
+    final comAnuncio = {for (final a in anuncios) a.id};
+    final itens = <_ItemJogo>[
+      for (final a in anuncios)
+        _ItemJogo(a.dataHoraInicio, () {
+          final partida = porId[a.idPartidaAtiva];
+          return CartaoMeuAnuncio(
+            anuncio: a,
+            partida: partida,
+            idMeuTime: idMeuTime,
+            onAbrir: () => onAbrirAnuncio(a),
+            onPartida: partida == null ? null : () => onPartida(partida),
+            onAvaliar: partida == null ? null : () => onAvaliar(partida),
+          );
+        }()),
+      // Anúncio excluído (ou anterior ao vínculo): a partida segue no histórico.
+      for (final p in partidas)
+        if (p.idAnuncio == null || !comAnuncio.contains(p.idAnuncio))
+          _daPartida(p, idMeuTime),
+    ];
+    return itens;
   }
 
   Future<List<_ItemJogo>> _desafios(
@@ -1212,7 +1129,9 @@ class GamesScreen extends StatelessWidget {
     final desafios = await repos.solicitacoes.listarDoMeuTime(
       papel: PapelSolicitacao.solicitante,
     );
-    final partidas = await repos.partidas.listarDoMeuTime();
+    final partidas = (await repos.partidas.listarDoMeuTime())
+        .where((p) => p.timeAdversario.id == idMeuTime)
+        .toList();
     // Um item por anúncio: vale a solicitação mais recente do meu time.
     final porAnuncio = <String, SolicitacaoConfronto>{};
     for (final s in desafios) {
@@ -1221,30 +1140,35 @@ class GamesScreen extends StatelessWidget {
         porAnuncio[s.anuncio.id] = s;
       }
     }
-    // Partidas em que o meu time foi o desafiante (o anúncio era do outro).
-    final partidaDe = _partidaPorAnuncio(
-      partidas.where((p) => p.timeAdversario.id == idMeuTime),
-    );
-    final itens = <String, _ItemJogo>{
-      for (final e in partidaDe.entries) e.key: _daPartida(e.value, idMeuTime),
-    };
+    final partidaDa = {for (final p in partidas) p.idSolicitacao: p};
+    final mostradas = <String>{};
+    final itens = <_ItemJogo>[];
     for (final s in porAnuncio.values) {
-      final p = partidaDe[s.anuncio.id];
-      // A partida vale, a não ser que tenha sido cancelada e o meu time
-      // tenha desafiado de novo depois.
-      if (p != null &&
-          (p.status != StatusPartida.cancelada || p.idSolicitacao == s.id)) {
-        continue;
-      }
-      itens[s.anuncio.id] = _ItemJogo(
-        status: s.status.rotulo,
-        adversario: s.timeAnunciante,
-        data: s.anuncio.dataHoraInicio,
-        acao: 'Ver solicitação',
-        abrir: () => onChat(s),
+      final p = partidaDa[s.id];
+      if (p != null) mostradas.add(p.id);
+      final (acao, abrir) = switch (p) {
+        final Partida p when _avaliar(p) => ('Avaliar', () => onAvaliar(p)),
+        final Partida p => ('Ver partida', () => onPartida(p)),
+        null => ('Ver solicitação', () => onChat(s)),
+      };
+      itens.add(
+        _ItemJogo(
+          s.anuncio.dataHoraInicio,
+          CartaoMeuDesafio(
+            solicitacao: s,
+            partida: p,
+            acao: acao,
+            onAcao: abrir,
+          ),
+        ),
       );
     }
-    return itens.values.toList();
+    // Partidas cuja solicitação não está entre as mais recentes (desafiei de
+    // novo depois de um cancelamento) ou não veio na lista.
+    for (final p in partidas) {
+      if (!mostradas.contains(p.id)) itens.add(_daPartida(p, idMeuTime));
+    }
+    return itens;
   }
 
   @override
@@ -1280,7 +1204,17 @@ class GamesScreen extends StatelessWidget {
                   ChipFiltro(x, selecionado: tab == x, onTap: () => onTab(x)),
               ],
             ),
-            const SizedBox(height: 12),
+            if (!desafios && items.isNotEmpty)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: onAnuncios,
+                  icon: const Icon(Icons.tune, size: 15),
+                  label: const Text('Gerenciar anúncios'),
+                ),
+              )
+            else
+              const SizedBox(height: 12),
             if (items.isEmpty)
               desafios
                   ? EmptyState(
@@ -1303,73 +1237,7 @@ class GamesScreen extends StatelessWidget {
             for (final item in items)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Panel(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Crest(
-                            imagem: time.urlEscudo,
-                            label: time.siglaExibicao,
-                            small: true,
-                          ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              '${time.nome}  vs  ${item.adversario?.nome ?? 'Adversário a definir'}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                          if (item.adversario != null)
-                            Crest(
-                              imagem: item.adversario!.urlEscudo,
-                              label: item.adversario!.siglaExibicao,
-                              small: true,
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        '${Formatos.dataCurta(item.data)} · ${Formatos.hora(item.data)}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.muted,
-                        ),
-                      ),
-                      const SizedBox(height: 9),
-                      Row(
-                        children: [
-                          // O selo usa todo o espaço livre: quebra entre
-                          // palavras, nunca no meio de uma.
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: TagPill(
-                                item.status,
-                                green:
-                                    item.status ==
-                                    StatusPartida.confirmada.rotulo,
-                                orange:
-                                    item.status ==
-                                    StatusSolicitacao.pendente.rotulo,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          ActionButton(
-                            item.acao,
-                            outline: true,
-                            onPressed: item.abrir,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+                child: item.cartao,
               ),
           ],
         );

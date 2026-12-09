@@ -180,6 +180,12 @@ class ApiSolicitacaoRepository implements SolicitacaoRepository {
     SolicitacaoConfronto.fromJson,
   );
   @override
+  Future<List<SolicitacaoConfronto>> listarDoAnuncio(String idAnuncio) async =>
+      _lista(
+        await _api.get('/anuncios/$idAnuncio/solicitacoes'),
+        SolicitacaoConfronto.fromJson,
+      );
+  @override
   Future<SolicitacaoConfronto> obter(String id) async =>
       _s(await _api.get('/solicitacoes/$id'));
   @override
@@ -239,10 +245,21 @@ class ApiPartidaRepository implements PartidaRepository {
   Future<Partida> obter(String id) async =>
       Partida.fromJson(await _api.get('/partidas/$id') as _Json);
   @override
-  Future<Partida> cancelar(String id, {String? motivo}) async =>
-      Partida.fromJson(
-        await _api.patch('/partidas/$id/cancelar', {'motivo': motivo}) as _Json,
-      );
+  Future<CancelamentoPartida> cancelar(
+    String id, {
+    String? motivo,
+    bool reabrirAnuncio = true,
+  }) async {
+    final r = await _api.patchComMeta('/partidas/$id/cancelar', {
+      'motivo': motivo,
+      'reabrirAnuncio': reabrirAnuncio,
+    });
+    return CancelamentoPartida(
+      partida: Partida.fromJson(r.data as _Json),
+      anuncioReaberto: r.meta['anuncioReaberto'] == true,
+    );
+  }
+
   @override
   Future<void> avaliar(NovaAvaliacao a) =>
       _api.post('/partidas/${a.idPartida}/avaliacoes', a.toJson());

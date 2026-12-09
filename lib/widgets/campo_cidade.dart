@@ -10,10 +10,14 @@ class CampoCidade extends StatefulWidget {
     super.key,
     required this.controller,
     required this.siglaEstado,
+    this.obrigatoria = true,
   });
 
   final TextEditingController controller;
   final String? siglaEstado;
+
+  /// Falso nos filtros da busca: vazio vale "qualquer cidade".
+  final bool obrigatoria;
 
   @override
   State<CampoCidade> createState() => _CampoCidadeState();
@@ -61,6 +65,7 @@ class _CampoCidadeState extends State<CampoCidade> {
   }
 
   String? _validar(String? valor) {
+    if (!widget.obrigatoria && (valor ?? '').trim().isEmpty) return null;
     final uf = widget.siglaEstado;
     if (uf == null) return 'Selecione o estado primeiro';
     if ((valor ?? '').trim().isEmpty) return 'Informe a cidade';

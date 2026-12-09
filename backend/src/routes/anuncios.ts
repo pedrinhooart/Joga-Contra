@@ -36,8 +36,23 @@ anunciosRouter.get('/', async (req, res) => {
       `%${escaparLike(f.texto)}%`,
     );
   }
-  if (f.cidade) filtrar('a.cidade LIKE ?', `${escaparLike(f.cidade)}%`);
-  if (f.siglaEstado) filtrar('a.sigla_estado = ?', f.siglaEstado);
+  if (f.pertoDoMeuTime) {
+    // Sempre a cidade e a UF atuais do time no banco (nunca as do aparelho,
+    // de um cache ou de outra conta). Time sem cidade: nenhum jogo, em vez de
+    // jogos de qualquer lugar.
+    const [time] = await consultar(pool, 'SELECT cidade, sigla_estado FROM times WHERE id_time = ?', [meuTime(req)]);
+    const cidade = String(time?.cidade ?? '').trim();
+    if (!cidade || !time?.sigla_estado) {
+      res.json({ data: [], meta: { pagina: f.pagina, limite: f.limite, semCidade: true } });
+      return;
+    }
+    filtrar('a.cidade = ? AND a.sigla_estado = ?', cidade, time.sigla_estado);
+  } else {
+    // Cidade inteira e com a UF (homônimos: Toledo/PR × Toledo/MG). A collation
+    // da coluna (utf8mb4_0900_ai_ci) ignora acentos e maiúsculas.
+    if (f.cidade) filtrar('a.cidade = ?', f.cidade);
+    if (f.siglaEstado) filtrar('a.sigla_estado = ?', f.siglaEstado);
+  }
   if (f.idModalidade) filtrar('a.id_modalidade = ?', f.idModalidade);
   if (f.idCategoriaEtaria) filtrar('a.id_categoria_etaria = ?', f.idCategoriaEtaria);
   if (f.idNivelTecnico) filtrar('a.id_nivel_tecnico = ?', f.idNivelTecnico);
@@ -62,8 +77,8 @@ anunciosRouter.get('/meus', async (req, res) => {
   const linhas = await consultar(
     pool,
     `${SELECT_ANUNCIO}
-      WHERE a.id_time = ? AND a.data_exclusao IS NULL AND a.status <> 'encerrado'
-      ORDER BY a.data_hora_inicio`,
+      WHERE a.id_time = ? AND a.data_exclusao IS NULL
+      ORDER BY a.data_hora_inicio DESC`,
     [meuTime(req)],
   );
   res.json({ data: linhas.map(mapearAnuncio) });

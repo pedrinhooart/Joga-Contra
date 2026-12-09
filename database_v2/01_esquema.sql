@@ -294,13 +294,14 @@ CREATE TABLE solicitacoes_confronto (
   -- Colunas geradas que tornam regras parciais em índices únicos:
   chave_pendente            CHAR(36) CHARACTER SET ascii COLLATE ascii_bin
                               GENERATED ALWAYS AS (IF(status = 'pendente', id_time_solicitante, NULL)) VIRTUAL,
+  -- Sem índice desde a 17 (um anúncio reaberto pode ter outro aceite); mantida
+  -- por compatibilidade com bancos já criados.
   chave_confirmada          TINYINT UNSIGNED
                               GENERATED ALWAYS AS (IF(status = 'confirmada', 1, NULL)) VIRTUAL,
   PRIMARY KEY (id_solicitacao),
   -- Um time só pode ter uma solicitação pendente por anúncio.
   CONSTRAINT un_solicitacoes_confronto_pendente UNIQUE (id_anuncio, chave_pendente),
-  -- No máximo UMA solicitação confirmada por anúncio (barreira final contra concorrência).
-  CONSTRAINT un_solicitacoes_confronto_confirmada UNIQUE (id_anuncio, chave_confirmada),
+  -- "Uma partida ativa por anúncio" fica em partidas (un_partidas_anuncio_ativa).
   -- Alvo da FK composta de partidas (garante times e anúncio coerentes).
   CONSTRAINT un_solicitacoes_confronto_contexto UNIQUE (id_solicitacao, id_anuncio, id_time_anunciante, id_time_solicitante),
   CONSTRAINT ce_solicitacoes_confronto_anuncios_partidas FOREIGN KEY (id_anuncio, id_time_anunciante)
@@ -372,10 +373,13 @@ CREATE TABLE partidas (
   data_realizacao        DATETIME(3) NULL,
   data_criacao           DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT 'Momento da confirmação.',
   data_atualizacao       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  chave_ativa            TINYINT UNSIGNED
+                           GENERATED ALWAYS AS (IF(status IN ('confirmada', 'realizada'), 1, NULL)) VIRTUAL,
   PRIMARY KEY (id_partida),
-  -- Uma partida por solicitação e uma por anúncio (o anúncio fica indisponível).
+  -- Uma partida por solicitação. Por anúncio, no máximo UMA ativa (confirmada ou
+  -- realizada): a cancelada antes do início reabre o anúncio e fica no histórico.
   CONSTRAINT un_partidas_solicitacao UNIQUE (id_solicitacao),
-  CONSTRAINT un_partidas_anuncio UNIQUE (id_anuncio),
+  CONSTRAINT un_partidas_anuncio_ativa UNIQUE (id_anuncio, chave_ativa),
   CONSTRAINT ce_partidas_solicitacoes_confronto
     FOREIGN KEY (id_solicitacao, id_anuncio, id_time_anunciante, id_time_adversario)
     REFERENCES solicitacoes_confronto (id_solicitacao, id_anuncio, id_time_anunciante, id_time_solicitante),
@@ -497,8 +501,7 @@ CREATE TABLE dispositivos_push (
   PRIMARY KEY (id_dispositivo),
   CONSTRAINT un_dispositivos_push_token UNIQUE (token_fcm),
   CONSTRAINT ce_dispositivos_push_usuarios FOREIGN KEY (id_usuario) REFERENCES usuarios (id_usuario),
-  CONSTRAINT vr_dispositivos_push_id CHECK (REGEXP_LIKE(id_dispositivo, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-, 'c')),
+  CONSTRAINT vr_dispositivos_push_id CHECK (REGEXP_LIKE(id_dispositivo, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', 'c')),
   CONSTRAINT vr_dispositivos_push_plataforma CHECK (plataforma IN ('android', 'ios', 'web')),
   CONSTRAINT vr_dispositivos_push_ativo_token CHECK (ativo = 0 OR token_fcm IS NOT NULL),
   CONSTRAINT vr_dispositivos_push_motivo CHECK ((ativo = 1) = (motivo_desativacao IS NULL)),
@@ -516,13 +519,14 @@ CREATE TABLE envios_push (
   dispositivos_enviados SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   ultimo_erro           VARCHAR(200) NULL COMMENT 'Código do erro, sem token nem conteúdo.',
   data_criacao          DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  data_inicio_processamento DATETIME(3) NULL
+    COMMENT 'Primeira vez que a fila pegou o envio (mede a espera na fila).',
   data_atualizacao      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   data_conclusao        DATETIME(3) NULL,
   PRIMARY KEY (id_envio),
   CONSTRAINT un_envios_push_notificacao UNIQUE (id_notificacao),
   CONSTRAINT ce_envios_push_notificacoes FOREIGN KEY (id_notificacao) REFERENCES notificacoes (id_notificacao),
-  CONSTRAINT vr_envios_push_id CHECK (REGEXP_LIKE(id_envio, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-, 'c')),
+  CONSTRAINT vr_envios_push_id CHECK (REGEXP_LIKE(id_envio, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', 'c')),
   CONSTRAINT vr_envios_push_status CHECK (status IN ('pendente', 'enviando', 'enviado', 'falhou', 'ignorado')),
   INDEX ind_envios_push_fila (status, proxima_tentativa)
 ) ENGINE = InnoDB

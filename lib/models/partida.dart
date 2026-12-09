@@ -86,6 +86,19 @@ class Partida {
   );
 }
 
+/// Resultado de `PATCH /partidas/:id/cancelar`.
+class CancelamentoPartida {
+  const CancelamentoPartida({
+    required this.partida,
+    this.anuncioReaberto = false,
+  });
+  final Partida partida;
+
+  /// A partida foi cancelada antes do início e o anúncio voltou a aceitar
+  /// desafios de outros times.
+  final bool anuncioReaberto;
+}
+
 /// Avaliação enviada após uma partida realizada.
 class NovaAvaliacao {
   const NovaAvaliacao({

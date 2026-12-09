@@ -21,7 +21,7 @@ vi.mock('firebase-admin/messaging', () => ({
   }),
 }));
 
-import { CANAL_ANDROID, EnviadorFirebase, etiquetaAndroid, mensagemDaNotificacao } from '../src/services/push.js';
+import { CANAL_ANDROID, CANAL_ANDROID_GERAL, EnviadorFirebase, etiquetaAndroid, mensagemDaNotificacao } from '../src/services/push.js';
 
 describe('push: adaptador do Firebase', () => {
   const credenciais = path.join(mkdtempSync(path.join(tmpdir(), 'fcm-')), 'conta.json');
@@ -36,6 +36,7 @@ describe('push: adaptador do Firebase', () => {
       titulo: 'Desafio aceito!',
       corpo: 'Seu desafio foi aceito!',
       dados: { idNotificacao: 'n1', tipo: 'partida_confirmada', referenciaTipo: 'partida', referenciaId: 'p1' },
+      entrega: { prioridade: 'high', canal: CANAL_ANDROID, validadeS: 86400 },
     });
     expect(JSON.stringify(m)).not.toContain('u1'); // sem dados da conta
   });
@@ -49,7 +50,7 @@ describe('push: adaptador do Firebase', () => {
       ],
     };
     const r = await new EnviadorFirebase(credenciais).enviar(['a', 'b', 'c'], {
-      titulo: 'T', corpo: 'C', dados: { idNotificacao: 'n1', tipo: 'aviso', referenciaTipo: '', referenciaId: '' },
+      titulo: 'T', corpo: 'C', dados: { idNotificacao: 'n1', tipo: 'partida_cancelada', referenciaTipo: '', referenciaId: '' },
     });
     expect(r).toEqual([
       { token: 'a', ok: true, tokenInvalido: false, erro: undefined },
@@ -60,8 +61,18 @@ describe('push: adaptador do Firebase', () => {
     expect(m).toMatchObject({
       fids: ['a', 'b', 'c'],
       notification: { title: 'T', body: 'C' },
-      data: { idNotificacao: 'n1', tipo: 'aviso' },
-      android: { priority: 'high', notification: { channelId: CANAL_ANDROID, icon: 'ic_notificacao', tag: 'n1' } },
+      data: { idNotificacao: 'n1', tipo: 'partida_cancelada' },
+      android: { priority: 'high', ttl: 86_400_000, notification: { channelId: CANAL_ANDROID, icon: 'ic_notificacao', tag: 'n1' } },
+      apns: { headers: { 'apns-priority': '10' } },
+    });
+
+    // Aviso que não pede ação imediata: prioridade normal e canal geral.
+    await new EnviadorFirebase(credenciais).enviar(['a'], {
+      titulo: 'T', corpo: 'C', dados: { idNotificacao: 'n2', tipo: 'avaliacao_recebida', referenciaTipo: '', referenciaId: '' },
+    });
+    expect(enviado.multicast.at(-1)).toMatchObject({
+      android: { priority: 'normal', notification: { channelId: CANAL_ANDROID_GERAL } },
+      apns: { headers: { 'apns-priority': '5' } },
     });
   });
 

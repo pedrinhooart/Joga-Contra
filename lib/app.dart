@@ -11,6 +11,7 @@ import 'screens/activity_screens.dart';
 import 'screens/discover_screen.dart';
 import 'screens/game_detail_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/meu_anuncio_screen.dart';
 import 'services/push.dart';
 import 'services/selecao_imagem.dart';
 import 'state/app_state.dart';
@@ -64,6 +65,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return;
     }
     if (page == 'notifications') _recarregar();
+    // O evento chegou agora: Meus Jogos, Conversas e o anúncio aberto se
+    // atualizam já, sem esperar a próxima sincronização (30 s).
+    _sincronizar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(m.corpo.isEmpty ? m.titulo : '${m.titulo}\n${m.corpo}'),
@@ -91,7 +95,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// Telas de lista que se atualizam sozinhas quando a versão muda (ex.: outro
   /// time aceitou um desafio e os pedidos no mesmo horário foram encerrados).
-  static const _paginasQueAtualizam = {'games', 'conversations'};
+  static const _paginasQueAtualizam = {'games', 'conversations', 'my-ad'};
 
   Future<void> _sincronizar() async {
     if (!mounted || !app.autenticado) return;
@@ -122,9 +126,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   String page = 'home', gameTab = GamesScreen.meusAnuncios;
   FiltrosBusca filtrosBusca = const FiltrosBusca();
+  String? _donoFiltrosBusca;
   AnuncioPartida? anuncioSelecionado, anuncioEditando;
   String? idSolicitacao, idPartida;
   Partida? partidaAvaliada;
+
+  /// Anúncio do meu time aberto (detalhes e interessados) e de onde veio.
+  String? idMeuAnuncio;
+  String _origemMeuAnuncio = 'games';
 
   /// Incrementado após alterações para recarregar a tela atual.
   int versao = 0;
@@ -152,6 +161,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     'notifications': 'Notificações',
     'notification-settings': 'Preferências de notificação',
     'details': 'Detalhes do jogo',
+    'my-ad': 'Meu anúncio',
     'confirmed': 'Partida confirmada',
     'review': 'Avaliar partida',
     'login': 'Entrar',
@@ -181,6 +191,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     page = 'details';
   });
 
+  void openMeuAnuncio(String id) => setState(() {
+    if (page != 'my-ad') _origemMeuAnuncio = page == 'ads' ? 'ads' : 'games';
+    idMeuAnuncio = id;
+    page = 'my-ad';
+  });
+
   void openChat(String id) => setState(() {
     idSolicitacao = id;
     page = 'chat';
@@ -202,6 +218,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
+    // Filtros da busca são da conta: outra conta (ou nenhuma) começa do zero.
+    if (app.usuario?.id != _donoFiltrosBusca) {
+      _donoFiltrosBusca = app.usuario?.id;
+      filtrosBusca = const FiltrosBusca();
+    }
     if (app.inicializando) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator(color: AppColors.green)),
@@ -354,6 +375,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   String _backFor(String route) => switch (route) {
     'details' => 'search',
+    'my-ad' => _origemMeuAnuncio,
     'chat' => 'conversations',
     'confirmed' => 'games',
     'review' => 'games',
@@ -402,6 +424,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onAnuncios: () => go('ads'),
       onAnunciar: () => go('create'),
       onBuscar: () => go('search'),
+      onAbrirAnuncio: (a) => openMeuAnuncio(a.id),
       onChat: (s) => openChat(s.id),
       onPartida: (p) => openPartida(p.id),
       onAvaliar: (p) => setState(() {
@@ -415,7 +438,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         anuncioEditando = ad;
         page = 'create';
       }),
-      onConversations: () => go('conversations'),
+      onAbrir: (ad) => openMeuAnuncio(ad.id),
+    ),
+    'my-ad' when idMeuAnuncio != null => MeuAnuncioScreen(
+      idAnuncio: idMeuAnuncio!,
+      onAceitar: _confirmarPartida,
+      onVerPartida: openPartida,
+      onConversa: openChat,
     ),
     'profile' => ProfileScreen(
       onEdit: _editProfile,
@@ -527,18 +556,70 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _cancelarPartida(Partida p) async {
-    final ok = await _perguntar(
-      'Cancelar a partida?',
-      'O outro time será avisado. Tenha certeza antes de cancelar.',
-      'Cancelar partida',
-    );
+    // Só o dono do anúncio decide se ele volta a receber desafios, e só faz
+    // sentido antes do jogo (a API confere as duas coisas de novo).
+    final decideReabertura =
+        p.timeAnunciante.id == app.time?.id &&
+        p.idAnuncio != null &&
+        p.dataHoraInicio.isAfter(DateTime.now());
+    var reabrir = true;
+    final ok =
+        await showDialog<bool>(
+          context: context,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setDialogo) => AlertDialog(
+              title: const Text('Cancelar a partida?'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'O outro time será avisado. Tenha certeza antes de cancelar.',
+                  ),
+                  if (decideReabertura) ...[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      value: reabrir,
+                      onChanged: (v) => setDialogo(() => reabrir = v ?? true),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text(
+                        'Reabrir o anúncio para outros times',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      subtitle: const Text(
+                        'O jogo volta a aparecer na busca e recebe novos desafios.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Agora não'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Cancelar partida'),
+                ),
+              ],
+            ),
+          ),
+        ) ==
+        true;
     if (!ok || !mounted) return;
     final cancelada = await _executar(
-      () => app.repositorios.partidas.cancelar(p.id),
+      () => app.repositorios.partidas.cancelar(p.id, reabrirAnuncio: reabrir),
     );
     if (cancelada == null || !mounted) return;
     go('games');
-    notify('Partida cancelada. O time adversário será avisado.');
+    notify(
+      cancelada.anuncioReaberto && decideReabertura
+          ? 'Partida cancelada. O time adversário será avisado e o anúncio voltou a receber desafios.'
+          : 'Partida cancelada. O time adversário será avisado.',
+    );
   }
 
   Future<void> _salvarAnuncio(RascunhoAnuncio dados) async {

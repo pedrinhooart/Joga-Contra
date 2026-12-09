@@ -43,8 +43,8 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 | PATCH `/times/:id` | capitão | Edita o time (nome, descrição etc.). Descrição em branco remove a descrição |
 | PUT `/times/:id/escudo` | capitão | Foto do time: corpo binário `image/jpeg`, `image/png` ou `image/webp`, até 2 MB (formato conferido pelos bytes). Devolve o time com `urlEscudo` |
 | GET `/arquivos/...` | público | Imagens enviadas (endereço vem em `urlEscudo`) |
-| GET `/anuncios` | JWT | Busca: `texto`, `cidade`, `siglaEstado`, `idModalidade`, `idNivelTecnico`, `data`, `horario`, `fusoMinutos`, `pagina`, `limite` (`idCategoriaEtaria` só encontra anúncios antigos, que têm categoria) |
-| GET `/anuncios/meus`, `/anuncios/:id` | JWT | |
+| GET `/anuncios` | JWT | Busca (só anúncios disponíveis de outros times; todos os filtros juntos): `texto`, `cidade` + `siglaEstado` (cidade inteira, sem diferenciar acentos, maiúsculas e espaços; não é prefixo), `idModalidade`, `idNivelTecnico`, `data` (AAAA-MM-DD) e `horario` (HH:mm, a partir de), no horário local do anúncio, `pertoDoMeuTime=true` ("Jogos perto de você": cidade e UF do time autenticado lidas no banco; ignora `cidade`/`siglaEstado`), `fusoMinutos` (ignorado), `pagina`, `limite` (padrão 50, máx. 100). Valor inválido: 400. `idCategoriaEtaria` só encontra anúncios antigos, que têm categoria |
+| GET `/anuncios/meus`, `/anuncios/:id` | JWT | `/meus`: todos os anúncios não excluídos do time (inclusive encerrados e expirados, para o histórico), do jogo mais recente ao mais antigo. Cada anúncio traz `totalSolicitacoes` (pendentes), `totalSolicitacoesRecebidas`, `totalSolicitacoesAceitas`, `idPartidaAtiva` (partida confirmada ou realizada, ou `null`) e `totalPartidasCanceladas` |
 | POST `/anuncios` | capitão | Publica pelo próprio time. Obrigatórios: modalidade, nível, data e hora, `duracaoMinutos` (15 a 600), cidade, UF e local. Opcionais: `endereco`, `latitude`/`longitude` (juntas), taxa, descrição; categoria, quantidade, mando e bairro só por compatibilidade |
 | GET `/locais?uf=&cidade=` | JWT | Locais esportivos reais da cidade (OpenStreetMap, com cache de 7 dias em memória e disco). Devolve `{ fonte, atribuicao, locais }`; o app filtra localmente |
 | PUT `/anuncios/:id`, PATCH `/anuncios/:id/status`, DELETE `/anuncios/:id` | capitão dono | Editar, pausar/reativar, excluir (lógica) |
@@ -58,7 +58,7 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 | PATCH `/solicitacoes/:id/cancelar` | solicitante | |
 | GET, POST `/solicitacoes/:id/mensagens` | participante, após o aceite | Chat entre os capitães. Antes do aceite: 403 `CHAT_BLOQUEADO` (o gatilho do banco também recusa). Quem não participa: 404. GET marca as recebidas como visualizadas. Cada mensagem traz `status` (`enviada`, `entregue`, `visualizada`), `dataEntrega` e `dataLeitura`; o remetente nunca marca as próprias |
 | GET `/partidas/minhas`, `/partidas/proxima`, `/partidas/:id` | participante | |
-| PATCH `/partidas/:id/cancelar` | participante | |
+| PATCH `/partidas/:id/cancelar` | participante | Corpo: `motivo` (opcional) e `reabrirAnuncio` (padrão `true`; só vale para o capitão anunciante). Cancelada **antes do início**, o anúncio volta a `ativo` e aceita desafios novos, se não foi excluído nem tem outra partida ativa; nunca reabre anúncio vencido. A solicitação aceita continua `confirmada`, a partida fica `cancelada` e as solicitações encerradas não voltam. Resposta: `{ data: partida, meta: { anuncioReaberto } }` |
 | POST `/partidas/:id/avaliacoes` | participante | Só em partida realizada; todos os critérios ativos |
 | GET `/notificacoes?pagina=&limite=` | destinatário | Central: mais recentes primeiro (limite 1–100, padrão 50). `meta`: `pagina`, `limite`, `temMais`, `total`, `naoLidas`. Sempre do capitão do token |
 | GET `/notificacoes/nao-lidas` | destinatário | `{ naoLidas, total }` (contador do sino; `total` só cresce com notificação nova) |
@@ -83,11 +83,11 @@ Toda notificação é criada pelo backend, na mesma transação do evento (rota 
 | | Desafiante, por solicitação no mesmo horário encerrada | Solicitação encerrada por conflito de horário | Meus Desafios |
 | Recusa | Desafiante | Solicitação encerrada | Meus Desafios |
 | Anúncio removido ou expirado | Desafiantes pendentes | Solicitação encerrada | Meus Desafios |
-| Jogo cancelado (`proc_cancelar_partida`) | Outro capitão | Jogo cancelado (data, hora, motivo) | Jogo |
+| Jogo cancelado (`proc_cancelar_partida`) | Outro capitão | Jogo cancelado (data, hora, motivo; para o anunciante, diz se o anúncio voltou a receber desafios) | Jogo |
 | | Quem cancelou (já lida) | Jogo cancelado | Jogo |
 | Mensagem no chat | Outro capitão | Nova mensagem ("Você recebeu uma nova mensagem do time X.", sem o texto) | Conversa |
 
-"Já lida": registro no histórico de uma ação da própria pessoa, sem número no sino. Não há aviso à parte de "chat liberado": o "Desafio aceito!" já informa. Desistência (o desafiante cancela) e pausa de anúncio não geram aviso: a pausa é reversível e as solicitações continuam pendentes.
+"Já lida": registro no histórico de uma ação da própria pessoa, sem número no sino. Não há aviso à parte de "chat liberado": o "Desafio aceito!" já informa. A reabertura do anúncio não gera aviso para outros times (só o texto do cancelamento muda). Desistência (o desafiante cancela) e pausa de anúncio não geram aviso: a pausa é reversível e as solicitações continuam pendentes.
 
 ## Lembretes de jogo e preferências
 
@@ -116,11 +116,15 @@ Toda notificação é criada pelo backend, na mesma transação do evento (rota 
 
 ## Notificações push (Firebase Cloud Messaging)
 
-**Fluxo.** Toda notificação nova e **não lida** entra na fila `envios_push` pelo gatilho `gat_notificacoes_depois_inserir`, na mesma transação do evento (padrão outbox): evento desfeito, envio desfeito. A API processa a fila a cada `PUSH_INTERVALO_MS` (`services/push.ts`), fora da transação: uma falha do Firebase nunca desfaz o evento nem a notificação interna. Cada envio é reservado com `FOR UPDATE SKIP LOCKED` (vários servidores sem envio duplicado) e há uma linha por notificação (UNIQUE).
+**Fluxo.** Toda notificação nova e **não lida** entra na fila `envios_push` pelo gatilho `gat_notificacoes_depois_inserir`, na mesma transação do evento (padrão outbox): evento desfeito, envio desfeito. A API processa a fila **na hora**: toda requisição de escrita concluída com sucesso (status < 400), as rotinas periódicas e o agendador de lembretes "acordam" a fila (`acordarFilaPush`), que envia em paralelo (até 8 por vez) e repete enquanto houver envios; um evento que chega durante um lote dispara outro lote logo em seguida. A varredura a cada `PUSH_INTERVALO_MS` (padrão 10 s) é só uma rede de segurança (envios agendados para nova tentativa, eventos gravados fora da API) e roda também ao iniciar o servidor (recuperação após reinício). Tudo fora da transação (`services/push.ts`): uma falha do Firebase nunca desfaz o evento nem a notificação interna. Cada envio é reservado com `FOR UPDATE SKIP LOCKED` (vários servidores sem envio duplicado) e há uma linha por notificação (UNIQUE).
 
-**Regras de envio.** Só para aparelhos ativos e com permissão do destinatário; notificação já lida ou com mais de 24 h não vira push. Falha geral (rede, credencial, Firebase fora): nova tentativa em 10 s, 30 s, 2 min, 10 min e 30 min; depois `falhou`. Token inválido (`installation-id-not-registered` e afins): o aparelho é desativado. Usuário com mais de 500 aparelhos ativos: envio em lotes de 500 (limite do `sendEachForMulticast`). Com o push desligado (sem `FIREBASE_CREDENCIAIS`) a fila não é processada.
+**Regras de envio.** Só para aparelhos ativos e com permissão do destinatário; notificação já lida ou com mais de 24 h não vira push. Falha geral (rede, credencial, Firebase fora): nova tentativa em 10 s, 30 s, 2 min, 10 min e 30 min; depois `falhou`. Token inválido (`installation-id-not-registered` e afins): o aparelho é desativado. Usuário com mais de 500 aparelhos ativos: envio em lotes de 500 (limite do `sendEachForMulticast`). Lembrete cuja partida não está mais confirmada (cancelada antes do envio) é ignorado (`partida_nao_confirmada`). Servidor reiniciado no meio do envio: a reserva (`enviando`) vence em 2 min e o envio volta à fila, uma vez só. Com o push desligado (sem `FIREBASE_CREDENCIAIS`) a fila não é processada.
 
-**Conteúdo.** Título, texto e só identificadores em `data`: `idNotificacao`, `tipo`, `referenciaTipo` (`solicitacao`, `partida`, `anuncio`) e `referenciaId`. O app abre a tela, que busca os detalhes na API com a sessão (e a API confere a participação). Android: canal `joga_contra_avisos`, prioridade alta, `tag` = id da notificação (reenvio substitui, não duplica).
+**Prioridade por tipo** (`entregaDaNotificacao`). Prioridade alta (Android `high`, APNs 10) e canal `joga_contra_avisos` (importância alta, aparece no topo) só para o que pede ação ou muda o jogo: desafio recebido, aceito, recusado ou encerrado, jogo cancelado, mensagem nova e os lembretes de 2 h e 30 min. O restante (lembrete de 24 h, avaliações, avisos gerais) vai com prioridade normal (APNs 5) no canal `joga_contra_geral` (importância padrão). Validade no FCM (`ttl`): 24 h, e 1 h para lembretes (lembrete atrasado não serve). Os dois canais são criados pelo app (`MainActivity.kt`); o usuário pode silenciar cada um nas configurações do Android.
+
+**Medição e atrasos.** Cada envio grava `data_criacao` (evento confirmado), `data_inicio_processamento` (a fila pegou) e `data_conclusao` (Firebase aceitou). O log de cada envio traz só `tipo`, `envio`, `tentativa`, `aparelhos`, `fila_ms`, `firebase_ms` e `total_ms` (sem conteúdo, token ou conta); acima de `PUSH_ALERTA_ATRASO_MS` (padrão 5 s) sai como "Push ATRASADO". `npm run push:latencia [-- --horas=24 --limite-ms=5000]` resume a fila (somente leitura): situação dos envios, percentis por tipo, atrasados e retentativas. A entrega no aparelho (rede, modo de economia de bateria) depende do Android e não é medida pela API.
+
+**Conteúdo.** Título, texto e só identificadores em `data`: `idNotificacao`, `tipo`, `referenciaTipo` (`solicitacao`, `partida`, `anuncio`) e `referenciaId`. O app abre a tela, que busca os detalhes na API com a sessão (e a API confere a participação). Android: canal e prioridade conforme o tipo (acima), `tag` = id da notificação (reenvio substitui, não duplica).
 
 | Rota | Uso |
 |---|---|
@@ -134,7 +138,8 @@ Redefinir a senha desativa todos os aparelhos da conta (as sessões caem; o app 
 **Configuração (manual, uma vez).**
 1. Firebase Console > criar projeto > adicionar app **Android** com o pacote `com.jogacontra.joga_contra`.
 2. Baixar o `google-services.json` para `android/app/` e rodar `dart run tool/firebase_config.dart` (gera `android/app/src/main/res/values/firebase.xml`; os dois ficam fora do Git). Gerar o APK de novo.
-3. Configurações do projeto > Contas de serviço > Gerar nova chave privada. Salvar em `backend/credenciais/` (fora do Git) e apontar `FIREBASE_CREDENCIAIS` no `.env`. Reiniciar a API: o log mostra "Push (Firebase Cloud Messaging): ligado.".
+3. Configurações do projeto > Contas de serviço > Gerar nova chave privada. Salvar em `backend/credenciais/` (fora do Git) e apontar `FIREBASE_CREDENCIAIS` no `.env`. Reiniciar a API: o log mostra "Push (Firebase Cloud Messaging): ligado.". Atenção: ao ligar, os envios pendentes das últimas 24 h (inclusive de contas de teste) serão processados; os mais antigos expiram.
+5. No aparelho: permitir notificações do Joga Contra e, em aparelhos Xiaomi/Samsung, tirar o app da otimização de bateria (Xiaomi: "Sem restrições" e "Início automático"; Samsung: fora de "Apps em suspensão"). Com o app forçado a parar ("Forçar parada"), o Android não entrega push até o app ser aberto de novo.
 4. iOS (o projeto ainda não tem a pasta `ios`): criar o app iOS, chave APNs (.p8) no Firebase (Cloud Messaging > Configuração do app Apple), capacidades Push Notifications e Background Modes > Remote notifications no Xcode, e `GoogleService-Info.plist` em `ios/Runner/`.
 
 ## Recuperação de senha
@@ -171,7 +176,10 @@ Redefinir a senha desativa todos os aparelhos da conta (as sessões caem; o app 
 - `npm test`: unitários, sem banco.
 - `npm run test:integracao` com `TESTE_INTEGRACAO=1`: fluxo completo com MySQL real. **Grava dados fictícios (`teste.homologacao.*@example.com`) que permanecem no banco.** Na porta 3306 exige também `TESTE_BANCO_REAL_AUTORIZADO=1`. Rode com `HORAS_PARTIDA_REALIZADA=0`. No banco real, exige `ROTINAS_PRESERVAR_ATE`: se algum registro preservado seria afetado, o cenário de rotinas é ignorado. Inclui `tests/recuperacao-senha.integracao.test.ts`, que envia os e-mails de verdade pelo Nodemailer para um servidor SMTP local (`tests/smtp-local.ts`); nenhum e-mail sai da máquina.
 - `npm run notificacao:teste -- teste.homologacao.xxx@example.com [chave]`: cria uma notificação de teste (tipo `aviso`) para uma **conta de teste** (recusa outras). Com a mesma chave, não cria de novo.
+- `tests/busca-anuncios.integracao.test.ts`: busca com dados em Cascavel/PR, Toledo/PR, Toledo/MG e São Paulo/SP: "Jogos perto de você" pela cidade do time (e após mudar a cidade), cada filtro sozinho e combinados, homônimos, normalização, indisponíveis fora e valores inválidos.
+- `tests/anuncio-ciclo.integracao.test.ts`: ciclo anúncio → desafio → partida: cancelamento antes do jogo reabre o anúncio e aceita desafio novo (A); jogo já iniciado não reabre (B); anunciante pede para não reabrir e o pedido do desafiante é ignorado (C); solicitações encerradas continuam fechadas (D); dois aceites simultâneos criam uma única partida e dois cancelamentos simultâneos cancelam uma vez (E); o banco recusa segunda partida ativa e reabertura indevida.
 - `tests/lembretes-preferencias.integracao.test.ts`: lembretes com relógio injetado (janelas, repetição, cancelada, fuso, servidor fora do ar, falha no push) e preferências.
 - `tests/chat-notificacoes.integracao.test.ts`: avisos de mensagem, envio repetido, presença na conversa, leitura e acesso.
 - `tests/push.integracao.test.ts`: dispositivos, fila de envio, falhas e tokens inválidos com um provedor de teste no lugar do Firebase (nada sai da máquina).
+- `tests/push-tempo-real.integracao.test.ts`: eventos reais da API com a fila acordada (como no servidor), restrita às contas do teste: tempo API → provedor (< 1,5 s), destinatários, duplicidade, conversa aberta/fechada, cancelamento (lembrete na fila não sai), preferências, Firebase fora do ar, reinício no meio do envio, eventos simultâneos e prioridade por tipo.
 - `npm run verify:email`: confere o login no Gmail (ou outro SMTP) com as variáveis do `.env`, sem enviar nada.

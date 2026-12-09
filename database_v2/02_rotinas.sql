@@ -78,6 +78,8 @@ END$$
 CREATE TRIGGER gat_anuncios_partidas_antes_atualizar
 BEFORE UPDATE ON anuncios_partidas FOR EACH ROW
 BEGIN
+  DECLARE v_partida_ativa BOOLEAN DEFAULT FALSE;
+
   IF NEW.id_time <> OLD.id_time THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O time dono do anúncio não pode ser alterado.';
   END IF;
@@ -85,22 +87,32 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Anúncio excluído não pode ser alterado.';
   END IF;
 
-  -- Transições: ativo <-> pausado; ativo|pausado -> encerrado|expirado.
+  SET v_partida_ativa = EXISTS (SELECT 1 FROM partidas
+                                 WHERE id_anuncio = NEW.id_anuncio
+                                   AND status IN ('confirmada', 'realizada'));
+
+  -- Transições: ativo <-> pausado; ativo|pausado -> encerrado|expirado;
+  -- encerrado -> ativo (reabertura após partida cancelada, regras abaixo).
   IF NEW.status <> OLD.status AND NOT (
-       (OLD.status = 'ativo'   AND NEW.status IN ('pausado', 'encerrado', 'expirado')) OR
-       (OLD.status = 'pausado' AND NEW.status IN ('ativo', 'encerrado', 'expirado'))) THEN
+       (OLD.status = 'ativo'     AND NEW.status IN ('pausado', 'encerrado', 'expirado')) OR
+       (OLD.status = 'pausado'   AND NEW.status IN ('ativo', 'encerrado', 'expirado')) OR
+       (OLD.status = 'encerrado' AND NEW.status = 'ativo')) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Transição de status do anúncio não permitida.';
   END IF;
-  -- "encerrado" (indisponível) somente com a partida já criada.
-  IF NEW.status = 'encerrado' AND OLD.status <> 'encerrado'
-     AND NOT EXISTS (SELECT 1 FROM partidas WHERE id_anuncio = NEW.id_anuncio) THEN
+  IF OLD.status = 'encerrado' AND NEW.status = 'ativo' AND (
+       v_partida_ativa OR NEW.data_exclusao IS NOT NULL
+       OR NEW.data_hora_inicio <= UTC_TIMESTAMP(3)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O anúncio não pode ser reaberto.';
+  END IF;
+  -- "encerrado" (indisponível) somente com a partida ativa já criada.
+  IF NEW.status = 'encerrado' AND OLD.status <> 'encerrado' AND NOT v_partida_ativa THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O anúncio só é encerrado pela confirmação de uma partida.';
   END IF;
-  IF NEW.status = 'encerrado' AND NEW.data_exclusao IS NOT NULL THEN
+  IF NEW.data_exclusao IS NOT NULL AND v_partida_ativa THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Anúncio com partida confirmada não pode ser excluído.';
   END IF;
 
-  -- Conteúdo congelado depois de encerrado/expirado.
+  -- Conteúdo congelado enquanto encerrado/expirado.
   IF OLD.status IN ('encerrado', 'expirado') AND (
        NOT (OLD.data_hora_inicio <=> NEW.data_hora_inicio) OR NOT (OLD.nome_local <=> NEW.nome_local)
        OR NOT (OLD.endereco <=> NEW.endereco) OR NOT (OLD.cidade <=> NEW.cidade)
@@ -710,10 +722,12 @@ END$$
 -- ("Jogo cancelado", com data, hora e motivo) e quem cancelou (registro no
 -- histórico, já lido).
 CREATE PROCEDURE proc_cancelar_partida(
-  IN p_id_partida CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
-  IN p_id_usuario CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
-  IN p_motivo     VARCHAR(500))
+  IN p_id_partida      CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  IN p_id_usuario      CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  IN p_motivo          VARCHAR(500),
+  IN p_reabrir_anuncio BOOLEAN)
 BEGIN
+  DECLARE v_id_anuncio CHAR(36) CHARACTER SET ascii COLLATE ascii_bin;
   DECLARE v_status VARCHAR(20);
   DECLARE v_inicio DATETIME(3);
   DECLARE v_time_anunciante CHAR(36) CHARACTER SET ascii COLLATE ascii_bin;
@@ -728,10 +742,27 @@ BEGIN
   DECLARE v_nome_outro VARCHAR(120);
   DECLARE v_quando VARCHAR(20);
   DECLARE v_motivo VARCHAR(500);
+  DECLARE v_status_anuncio VARCHAR(20);
+  DECLARE v_inicio_anuncio DATETIME(3);
+  DECLARE v_exclusao DATETIME(3);
+  DECLARE v_reabrir BOOLEAN DEFAULT FALSE;
+  DECLARE v_situacao_anuncio VARCHAR(160) DEFAULT '';
   DECLARE v_agora DATETIME(3) DEFAULT UTC_TIMESTAMP(3);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
+  -- O anúncio da partida é imutável: lido antes da transação, para bloquear
+  -- na mesma ordem do aceite (anúncio -> partida) e evitar impasse.
+  SELECT id_anuncio INTO v_id_anuncio FROM partidas WHERE id_partida = p_id_partida;
+  IF v_id_anuncio IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Partida não encontrada.';
+  END IF;
+
   START TRANSACTION;
+  SELECT status, data_hora_inicio, data_exclusao
+    INTO v_status_anuncio, v_inicio_anuncio, v_exclusao
+    FROM anuncios_partidas WHERE id_anuncio = v_id_anuncio
+    FOR UPDATE;
+
   SELECT p.status, p.data_hora_inicio, p.id_time_anunciante, p.id_time_adversario,
          ta.id_capitao, tv.id_capitao, ta.nome, tv.nome,
          fn_quando_texto(p.data_hora_inicio, p.sigla_estado)
@@ -744,9 +775,7 @@ BEGIN
    WHERE p.id_partida = p_id_partida
    FOR UPDATE OF p;
 
-  IF v_status IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Partida não encontrada.';
-  END IF;
+  -- Cancelar duas vezes: a segunda encontra a partida já cancelada e não muda nada.
   IF v_status <> 'confirmada' THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Somente partidas confirmadas podem ser canceladas.';
   END IF;
@@ -765,18 +794,43 @@ BEGIN
      SET status = 'cancelada', id_time_cancelou = v_time_cancelou,
          motivo_cancelamento = v_motivo, data_cancelamento = v_agora
    WHERE id_partida = p_id_partida;
+
+  -- Reabre o anúncio: ainda antes do início, não excluído, encerrado por esta
+  -- partida (sem outra ativa) e sem o capitão do anúncio ter decidido não reabrir.
+  -- Só o capitão do anúncio decide; quem desafiou não fecha o anúncio do outro.
+  SET v_reabrir = v_status_anuncio = 'encerrado' AND v_exclusao IS NULL
+      AND v_inicio_anuncio > v_agora
+      AND NOT (p_id_usuario = v_capitao_anunciante AND NOT COALESCE(p_reabrir_anuncio, TRUE))
+      AND NOT EXISTS (SELECT 1 FROM partidas WHERE id_anuncio = v_id_anuncio
+                        AND status IN ('confirmada', 'realizada'));
+  IF v_reabrir THEN
+    UPDATE anuncios_partidas SET status = 'ativo' WHERE id_anuncio = v_id_anuncio;
+    SET v_situacao_anuncio = ' O anúncio voltou a receber desafios de outros times.';
+  ELSE
+    SET v_situacao_anuncio = ' O anúncio não recebe novos desafios.';
+  END IF;
+
+  -- Aviso aos dois capitães (o de quem cancelou já lido). O capitão do anúncio
+  -- fica sabendo se ele foi reaberto; nenhum outro time é avisado.
   INSERT INTO notificacoes (id_notificacao, id_usuario_destinatario, tipo, titulo, mensagem,
                             id_partida, chave_evento, data_criacao, data_leitura)
   VALUES
     (UUID(), v_avisar, 'partida_cancelada', 'Jogo cancelado',
      LEFT(CONCAT('O jogo contra o time ', v_nome_cancelou, ', previsto para ', v_quando,
-                 ', foi cancelado.', IF(v_motivo IS NULL, '', CONCAT(' Motivo: ', v_motivo))), 500),
+                 ', foi cancelado.',
+                 -- Ponto entre o motivo e a frase sobre o anúncio, se faltar.
+                 IF(v_motivo IS NULL, '', CONCAT(' Motivo: ', v_motivo,
+                    IF(v_avisar = v_capitao_anunciante AND v_motivo NOT REGEXP '[.!?]$', '.', ''))),
+                 IF(v_avisar = v_capitao_anunciante, v_situacao_anuncio, '')), 500),
      p_id_partida, CONCAT('partida_cancelada:', p_id_partida), v_agora, NULL),
     (UUID(), p_id_usuario, 'partida_cancelada', 'Jogo cancelado',
      LEFT(CONCAT('Você cancelou o jogo contra o time ', v_nome_outro, ', previsto para ', v_quando,
-                 '. O outro capitão foi avisado.'), 500),
+                 '. O outro capitão foi avisado.',
+                 IF(p_id_usuario = v_capitao_anunciante, v_situacao_anuncio, '')), 500),
      p_id_partida, CONCAT('partida_cancelada:', p_id_partida), v_agora, v_agora);
   COMMIT;
+
+  SELECT v_reabrir AS anuncio_reaberto;
 END$$
 
 -- Exclusão lógica de anúncio pelo capitão dono. Solicitações pendentes são
@@ -807,7 +861,8 @@ BEGIN
   IF NOT (p_id_usuario <=> v_capitao) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Somente o capitão do time pode excluir o anúncio.';
   END IF;
-  IF v_status = 'encerrado' THEN
+  IF EXISTS (SELECT 1 FROM partidas WHERE id_anuncio = p_id_anuncio
+               AND status IN ('confirmada', 'realizada')) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Anúncio com partida confirmada não pode ser excluído.';
   END IF;
 

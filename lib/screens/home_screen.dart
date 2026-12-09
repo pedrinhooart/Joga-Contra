@@ -23,13 +23,21 @@ class HomeScreen extends StatelessWidget {
     final app = AppScope.of(context);
     final time = app.time!;
     final repos = app.repositorios;
+    final semCidade =
+        time.cidade.trim().isEmpty || time.siglaEstado.trim().isEmpty;
     return Carregador<(Partida?, List<AnuncioPartida>)>(
       carregar: () async => (
         // Estatísticas do time mudam com partidas e avaliações.
         await app.recarregarTime().then(
           (_) => repos.partidas.proximaDoMeuTime(),
         ),
-        await repos.anuncios.buscar(const FiltroAnuncios()),
+        // Sempre a cidade e a UF do time da conta (a API lê no banco). Sem
+        // cidade cadastrada, nada de jogos de outros lugares.
+        semCidade
+            ? const <AnuncioPartida>[]
+            : await repos.anuncios.buscar(
+                const FiltroAnuncios(pertoDoMeuTime: true),
+              ),
       ),
       builder: (context, dados, _) {
         final (proxima, anuncios) = dados;
@@ -134,11 +142,31 @@ class HomeScreen extends StatelessWidget {
                 ),
               ],
             ),
-            if (anuncios.isEmpty)
-              const EmptyState(
+            if (!semCidade)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  time.localExibicao,
+                  style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                ),
+              ),
+            if (semCidade)
+              EmptyState(
+                title: 'Informe a cidade do seu time.',
+                message:
+                    'Os jogos perto de você são os da cidade cadastrada no '
+                    'time. Complete o cadastro no Perfil.',
+                action: TextButton(
+                  onPressed: () => onNavigate('profile'),
+                  child: const Text('Abrir perfil'),
+                ),
+              )
+            else if (anuncios.isEmpty)
+              EmptyState(
                 title: 'Nenhum rival por aqui. Ainda.',
                 message:
-                    'Assim que novos jogos forem anunciados, eles aparecem aqui.',
+                    'Assim que novos jogos forem anunciados em '
+                    '${time.localExibicao}, eles aparecem aqui.',
               ),
             for (final anuncio in anuncios.take(2))
               Padding(

@@ -38,6 +38,8 @@ Banco novo, em português, criado a partir de [docs/AUDITORIA_DADOS_DINAMICOS.md
 | 14 | [14_push.sql](14_push.sql) | Push (Firebase Cloud Messaging): tabelas `dispositivos_push` (aparelhos; token UNIQUE, uma conta por token; nada é apagado) e `envios_push` (fila outbox, uma linha por notificação) e gatilho `gat_notificacoes_depois_inserir`, que põe cada notificação nova e não lida na fila na mesma transação do evento. Notificações já existentes não entram na fila. **Só para bancos criados antes**: 01 e 02 já trazem o resultado. Aplicada no `joga_contra_v2` em 25/11/2026 | Não (CREATE TABLE) |
 | 15 | [15_presenca_chat.sql](15_presenca_chat.sql) | Presença no chat: tabela `conversas_abertas` (capitão, conversa, aberta, último acesso), atualizada pela API quando o app consulta as mensagens ou avisa que saiu. Com a conversa aberta (< 12 s), mensagens novas geram notificação já lida e sem push. Não altera dados. **Só para bancos criados antes**: 01 já traz o resultado. Aplicada no `joga_contra_v2` em 25/11/2026 | Não (CREATE TABLE) |
 | 16 | [16_lembretes_preferencias.sql](16_lembretes_preferencias.sql) | Lembretes de jogo e preferências: tipo `lembrete_partida`, tabelas `lembretes_partidas` (controle: partida + tipo + horário, `enviado`/`pulado`) e `preferencias_notificacoes` (categorias por capitão; sem linha = tudo ativo) e gatilho `gat_notificacoes_antes_inserir` (categoria desativada: registra já lida, sem push). Não altera dados. **Só para bancos criados antes**: 01 e 02 já trazem o resultado. Aplicada no `joga_contra_v2` em 25/11/2026 | Não (CREATE TABLE) |
+| 17 | [17_reabrir_anuncio.sql](17_reabrir_anuncio.sql) | Ciclo do anúncio: partida confirmada e cancelada **antes do início** reabre o anúncio (`encerrado` → `ativo`). Coluna gerada `partidas.chave_ativa` + UNIQUE `un_partidas_anuncio_ativa` (no máximo **uma partida ativa** — confirmada ou realizada — por anúncio; as canceladas ficam no histórico); remove `un_partidas_anuncio` e `un_solicitacoes_confronto_confirmada`; recria o gatilho `gat_anuncios_partidas_antes_atualizar` e os procedimentos `proc_cancelar_partida` (novo 4º parâmetro `p_reabrir_anuncio`) e `proc_excluir_anuncio`. Não altera nem apaga dados. **Só para bancos criados antes**: 01 e 02 já trazem o resultado. Aplicada no `joga_contra_v2` em 09/12/2026 | Não (ADD COLUMN) |
+| 18 | [18_push_latencia.sql](18_push_latencia.sql) | Push imediato: coluna `envios_push.data_inicio_processamento` (primeira vez que a fila pegou o envio), para medir a espera na fila e o tempo até o Firebase aceitar (`npm run push:latencia`). Não altera nem apaga dados. **Só para bancos criados antes**: 01 já traz a coluna. Aplicada no `joga_contra_v2` em 09/12/2026 | Não (ADD COLUMN) |
 
 Nenhum script contém `DROP DATABASE` ou `DROP TABLE`. O 06 remove apenas os registros e os procedimentos auxiliares `teste_*` que ele mesmo criou.
 
@@ -52,7 +54,7 @@ As regras obrigatórias do pedido foram aplicadas. Nos pontos que a auditoria de
 | Quantidade de jogadores | Time: 5 a 60. Anúncio e partida: 5 a 30 **por equipe** |
 | Nível técnico | **Obrigatório no anúncio** (regra 10). Opcional no time (o cadastro do app permite deixar em branco) |
 | Anúncio indisponível | Status `encerrado` (partida confirmada). Os outros status são `ativo`, `pausado` e `expirado` |
-| Partida cancelada | O anúncio continua encerrado; o capitão publica outro |
+| Partida cancelada | Cancelada **antes do início**, o anúncio volta a `ativo` e aceita novos desafios, se não foi excluído e não tem outra partida ativa. O capitão anunciante pode pedir para não reabrir (`p_reabrir_anuncio = FALSE`); o pedido do desafiante é ignorado. A solicitação aceita continua `confirmada` e a partida continua `cancelada` (histórico); as solicitações encerradas não voltam. Anúncio vencido nunca reabre |
 | Partida realizada | Rotina `proc_marcar_partidas_realizadas(3)`, a cada hora, 3 h após o início |
 | Expiração de anúncio | Rotina `proc_expirar_anuncios()`, agendada pela API (há um evento MySQL opcional, comentado) |
 | Placar | Opcional, só em partida `realizada`, registrado pela API |
@@ -185,7 +187,7 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 | `data_criacao` | data | S | Data da solicitação |
 | `data_atualizacao` | data | S | |
 | `chave_pendente` | CHAR(36), gerada | — | `id_time_solicitante` quando pendente. Garante uma pendente por time e anúncio |
-| `chave_confirmada` | TINYINT, gerada | — | 1 quando confirmada. Garante **no máximo uma confirmada por anúncio** |
+| `chave_confirmada` | TINYINT, gerada | — | 1 quando confirmada. Desde a migração 17 não tem mais UNIQUE: um anúncio reaberto pode ter uma nova solicitação confirmada. O limite passou para `partidas` (`un_partidas_anuncio_ativa`) |
 
 ### 3.8 `mensagens`
 
@@ -206,7 +208,7 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 |---|---|---|---|
 | `id_partida` | uuid | S | PK |
 | `id_solicitacao` | uuid | S | UN. FK composta para a solicitação confirmada |
-| `id_anuncio` | uuid | S | UN (uma partida por anúncio). FK |
+| `id_anuncio` | uuid | S | FK. Várias partidas por anúncio ao longo do tempo, mas no máximo **uma ativa** (`un_partidas_anuncio_ativa`) |
 | `id_time_anunciante`, `id_time_adversario` | uuid | S | FKs `times`. Diferentes entre si |
 | `id_modalidade`, `quantidade_jogadores`, `data_hora_inicio`, `nome_local`, `endereco`, `cidade`, `sigla_estado`, `latitude`, `longitude`, `valor_aluguel_por_time` | conforme o anúncio | S/N | **Cópia** dos dados combinados. Imutável |
 | `status` | VARCHAR(20) | S | `confirmada`, `realizada`, `cancelada` |
@@ -217,6 +219,7 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 | `data_realizacao` | data | N | Obrigatória quando realizada |
 | `data_criacao` | data | S | Momento da confirmação |
 | `data_atualizacao` | data | S | |
+| `chave_ativa` | TINYINT, gerada | — | 1 quando `confirmada` ou `realizada`, NULL quando `cancelada`. UNIQUE (`id_anuncio`, `chave_ativa`): no máximo uma partida ativa por anúncio |
 
 ### 3.10 `avaliacoes` e `notas_avaliacao`
 
@@ -381,7 +384,7 @@ Por que as FKs compostas: elas garantem pelo próprio banco que a solicitação 
 | 4 | Um time publica vários anúncios | `anuncios_partidas.id_time` (1:N); gatilho exige time e capitão ativos | Banco |
 | 5 | Um anúncio recebe solicitações de vários times | 1:N; uma pendente por time (`un_solicitacoes_confronto_pendente`); sem autossolicitação (CHECK + gatilho) | Banco |
 | 6 | Confirmação exige as duas equipes | Duas datas de confirmação; `vr_solicitacoes_confronto_confirmada` impede `confirmada` sem as duas; confirmação não pode ser desfeita (gatilho) | Banco + `proc_confirmar_solicitacao` |
-| 7 | Após a confirmação, o anúncio fica indisponível | O procedimento muda o status para `encerrado`. O gatilho só aceita `encerrado` com partida existente e impede reabrir, editar ou excluir. A visão de busca só mostra `ativo` | Procedimento + gatilho |
+| 7 | Após a confirmação, o anúncio fica indisponível | O procedimento muda o status para `encerrado`. O gatilho só aceita `encerrado` com partida **ativa** e impede editar; excluir só é bloqueado enquanto houver partida ativa. Reabrir (`encerrado` → `ativo`) só é aceito sem partida ativa, sem exclusão e com início no futuro — é o que `proc_cancelar_partida` faz ao cancelar antes do jogo. A visão de busca só mostra `ativo` | Procedimento + gatilho |
 | 8 | As demais solicitações são encerradas automaticamente | Na mesma transação da confirmação | `proc_confirmar_solicitacao` |
 | 9 | Capitães não selecionados são notificados | Uma notificação `solicitacao_encerrada` por capitão afetado, na mesma transação | `proc_confirmar_solicitacao` |
 | 10 | Anúncio tem modalidade, categoria e nível | As três FKs `NOT NULL` | Banco |
@@ -405,8 +408,8 @@ Data e hora **local**: o banco guarda o instante em UTC; `fn_inicio_local` soma 
 Dois aceites simultâneos para o mesmo time e horário: o bloqueio do time põe um atrás do outro; o segundo encontra a sua solicitação já `encerrada` e recebe `Esta solicitação não está mais em aberto.` (HTTP 409). Se o MySQL ainda assim apontar um impasse (*deadlock*) entre aceites cruzados, a transação inteira é desfeita e a API repete a chamada (até 3 vezes).
 
 Barreiras extras que funcionam **mesmo que alguém altere as tabelas sem usar o procedimento**:
-- `un_solicitacoes_confronto_confirmada`: no máximo uma solicitação confirmada por anúncio.
-- `un_partidas_anuncio` e `un_partidas_solicitacao`: no máximo uma partida.
+- `un_partidas_anuncio_ativa`: no máximo uma partida **ativa** (confirmada ou realizada) por anúncio. Partidas canceladas não contam, o que permite reabrir o anúncio (migração 17).
+- `un_partidas_solicitacao`: no máximo uma partida por solicitação.
 - O gatilho de inserção de solicitação lê o anúncio com `FOR SHARE`. Se uma confirmação estiver em andamento, ele espera e enxerga o status já `encerrado`, o que impede uma solicitação "fantasma" num anúncio recém-fechado.
 
 Teste realizado: em 20 rodadas, duas sessões paralelas tentaram confirmar duas solicitações diferentes do mesmo anúncio. Em **todas**, exatamente uma venceu, uma partida foi criada, a outra solicitação foi encerrada e notificada, e a sessão perdedora recebeu `Esta solicitação não está mais em aberto.`
@@ -474,7 +477,7 @@ CALL proc_confirmar_solicitacao(?, ?);   -- retorna id_partida quando os dois co
 -- Recusar / desistir / cancelar partida / excluir anúncio
 CALL proc_recusar_solicitacao(?, ?);
 CALL proc_cancelar_solicitacao(?, ?);
-CALL proc_cancelar_partida(?, ?, 'motivo');
+CALL proc_cancelar_partida(?, ?, 'motivo', TRUE);  -- 4º: reabrir o anúncio (só vale para o anunciante); retorna anuncio_reaberto
 CALL proc_excluir_anuncio(?, ?);
 
 -- Pausar / reativar anúncio
@@ -587,6 +590,14 @@ Todos os scripts foram executados numa **instância MySQL 8.4.13 temporária e i
 | Concorrência (2 sessões, mesmo anúncio) | **20/20 rodadas corretas** |
 | Índices (`EXPLAIN` com 3.000 anúncios) | Busca por UF/cidade usa `ind_anuncios_partidas_busca_local` (`range`); notificações usam `ind_notificacoes_destinatario` (`ref`) |
 | Bloqueio de linhas no procedimento | `FOR UPDATE` bloqueia 1 linha (medido em `performance_schema.data_locks`) |
+
+Revalidação em 09/12/2026 (migração 17), num banco **temporário separado** no mesmo servidor (`joga_contra_v2_verif17f`, nome trocado em todos os scripts; o `joga_contra_v2` não foi usado):
+
+| Verificação | Resultado |
+|---|---|
+| 01 a 04 num banco vazio | Sem erros, depois de restaurar o `$'` no fim de duas regex de UUID em `01_esquema.sql` (`vr_dispositivos_push_id`, `vr_envios_push_id`), que tinham sido gravadas com uma quebra de linha no lugar e impediam o 01 de rodar. O `14_push.sql` e o banco real estavam corretos |
+| 06 (regras) | **59 aprovados, 0 reprovados**. Ajustes no roteiro: a limpeza apaga também `envios_push`, `lembretes_partidas`, `preferencias_notificacoes` e `dispositivos_push` dos usuários de teste; o teste "Marcar notificação como lida" só marca as não lidas (as notificações de ação da própria pessoa já nascem lidas e o gatilho proíbe alterar uma leitura registrada). O cenário de cancelamento agora espera o anúncio reaberto |
+| Ciclo do anúncio (A–E) | 6/6 no teste de integração `backend/tests/anuncio-ciclo.integracao.test.ts` |
 
 | Privilégio mínimo (seção 10) | GRANTs aplicados: a API é **negada** em `UPDATE` de `solicitacoes_confronto`, `DELETE` de `partidas` e `DROP`, e **consegue** confirmar a partida via `proc_confirmar_solicitacao` |
 

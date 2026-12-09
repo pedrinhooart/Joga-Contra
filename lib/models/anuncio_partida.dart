@@ -6,7 +6,8 @@ enum StatusAnuncio {
   ativo('ativo', 'Ativo'),
   pausado('pausado', 'Pausado'),
 
-  /// Partida confirmada: o anúncio não aceita novas solicitações.
+  /// Partida confirmada: o anúncio não aceita novas solicitações. Se a
+  /// partida for cancelada antes do início, a API reabre o anúncio (ativo).
   encerrado('encerrado', 'Encerrado'),
   expirado('expirado', 'Expirado');
 
@@ -40,6 +41,10 @@ class AnuncioPartida {
     this.descricao,
     this.status = StatusAnuncio.ativo,
     this.totalSolicitacoes = 0,
+    this.totalSolicitacoesRecebidas = 0,
+    this.totalSolicitacoesAceitas = 0,
+    this.idPartidaAtiva,
+    this.totalPartidasCanceladas = 0,
     this.distanciaKm,
   });
 
@@ -66,8 +71,18 @@ class AnuncioPartida {
   final String? descricao;
   final StatusAnuncio status;
 
-  /// Calculado pela API (solicitações pendentes/aceitas).
+  /// Calculado pela API: solicitações pendentes (aguardando o aceite).
   final int totalSolicitacoes;
+
+  /// Todas as solicitações que o anúncio já recebeu e as aceitas (uma por
+  /// partida confirmada, inclusive as que depois foram canceladas).
+  final int totalSolicitacoesRecebidas, totalSolicitacoesAceitas;
+
+  /// Partida confirmada ou realizada deste anúncio; nulo se não houver.
+  final String? idPartidaAtiva;
+
+  /// Partidas deste anúncio que foram canceladas (histórico).
+  final int totalPartidasCanceladas;
 
   /// Calculado pela API a partir da localização do usuário, quando houver.
   final double? distanciaKm;
@@ -75,30 +90,55 @@ class AnuncioPartida {
   bool get aceitaSolicitacoes => status == StatusAnuncio.ativo;
   String get localExibicao => '$cidade, $siglaEstado';
 
-  AnuncioPartida copyWith({StatusAnuncio? status, int? totalSolicitacoes}) =>
-      AnuncioPartida(
-        id: id,
-        time: time,
-        modalidade: modalidade,
-        categoriaEtaria: categoriaEtaria,
-        nivelTecnico: nivelTecnico,
-        mandoCampo: mandoCampo,
-        quantidadeJogadores: quantidadeJogadores,
-        dataHoraInicio: dataHoraInicio,
-        duracaoMinutos: duracaoMinutos,
-        cidade: cidade,
-        siglaEstado: siglaEstado,
-        bairro: bairro,
-        nomeLocal: nomeLocal,
-        endereco: endereco,
-        latitude: latitude,
-        longitude: longitude,
-        valorAluguelPorTime: valorAluguelPorTime,
-        descricao: descricao,
-        status: status ?? this.status,
-        totalSolicitacoes: totalSolicitacoes ?? this.totalSolicitacoes,
-        distanciaKm: distanciaKm,
-      );
+  bool get temPartidaAtiva => idPartidaAtiva != null;
+
+  /// Mesmas regras do banco: só ativo ou pausado pode ser editado e
+  /// pausado/reativado; encerrado e expirado ficam congelados.
+  bool get podeEditar =>
+      status == StatusAnuncio.ativo || status == StatusAnuncio.pausado;
+
+  /// Excluir só é bloqueado enquanto houver partida ativa.
+  bool get podeExcluir => idPartidaAtiva == null;
+
+  AnuncioPartida copyWith({
+    StatusAnuncio? status,
+    int? totalSolicitacoes,
+    int? totalSolicitacoesRecebidas,
+    int? totalSolicitacoesAceitas,
+    String? Function()? idPartidaAtiva,
+    int? totalPartidasCanceladas,
+  }) => AnuncioPartida(
+    id: id,
+    time: time,
+    modalidade: modalidade,
+    categoriaEtaria: categoriaEtaria,
+    nivelTecnico: nivelTecnico,
+    mandoCampo: mandoCampo,
+    quantidadeJogadores: quantidadeJogadores,
+    dataHoraInicio: dataHoraInicio,
+    duracaoMinutos: duracaoMinutos,
+    cidade: cidade,
+    siglaEstado: siglaEstado,
+    bairro: bairro,
+    nomeLocal: nomeLocal,
+    endereco: endereco,
+    latitude: latitude,
+    longitude: longitude,
+    valorAluguelPorTime: valorAluguelPorTime,
+    descricao: descricao,
+    status: status ?? this.status,
+    totalSolicitacoes: totalSolicitacoes ?? this.totalSolicitacoes,
+    totalSolicitacoesRecebidas:
+        totalSolicitacoesRecebidas ?? this.totalSolicitacoesRecebidas,
+    totalSolicitacoesAceitas:
+        totalSolicitacoesAceitas ?? this.totalSolicitacoesAceitas,
+    idPartidaAtiva: idPartidaAtiva == null
+        ? this.idPartidaAtiva
+        : idPartidaAtiva(),
+    totalPartidasCanceladas:
+        totalPartidasCanceladas ?? this.totalPartidasCanceladas,
+    distanciaKm: distanciaKm,
+  );
 
   factory AnuncioPartida.fromJson(Map<String, dynamic> json) => AnuncioPartida(
     id: json['idAnuncio'] as String,
@@ -123,6 +163,13 @@ class AnuncioPartida {
     descricao: json['descricao'] as String?,
     status: StatusAnuncio.deCodigo(json['status'] as String?),
     totalSolicitacoes: (json['totalSolicitacoes'] as num?)?.toInt() ?? 0,
+    totalSolicitacoesRecebidas:
+        (json['totalSolicitacoesRecebidas'] as num?)?.toInt() ?? 0,
+    totalSolicitacoesAceitas:
+        (json['totalSolicitacoesAceitas'] as num?)?.toInt() ?? 0,
+    idPartidaAtiva: json['idPartidaAtiva'] as String?,
+    totalPartidasCanceladas:
+        (json['totalPartidasCanceladas'] as num?)?.toInt() ?? 0,
     distanciaKm: numeroOuNulo(json['distanciaKm']),
   );
 }
@@ -197,7 +244,12 @@ class FiltroAnuncios {
     this.siglaEstado,
     this.cidade,
     this.horario,
+    this.pertoDoMeuTime = false,
   });
+
+  /// "Jogos perto de você": a API usa a cidade e a UF do time autenticado
+  /// (lidas no banco) e ignora [cidade] e [siglaEstado].
+  final bool pertoDoMeuTime;
   final String? texto;
   final int? idModalidade, idCategoriaEtaria, idNivelTecnico;
   final DateTime? data;
@@ -219,5 +271,6 @@ class FiltroAnuncios {
     // Data e horário são os locais da partida (UF do anúncio), não os do
     // aparelho: a API compara com o horário local de cada anúncio.
     'horario': horario,
+    'pertoDoMeuTime': pertoDoMeuTime ? 'true' : null,
   };
 }

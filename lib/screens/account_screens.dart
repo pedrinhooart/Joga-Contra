@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/campo_cidade.dart';
 import '../widgets/carregador.dart';
+import '../widgets/cartoes_jogo.dart';
 import '../widgets/common.dart';
 
 void _avisar(BuildContext context, String mensagem) =>
@@ -29,10 +30,12 @@ class AdsScreen extends StatelessWidget {
     super.key,
     required this.onCreate,
     required this.onEdit,
-    required this.onConversations,
+    required this.onAbrir,
   });
-  final VoidCallback onCreate, onConversations;
-  final ValueChanged<AnuncioPartida> onEdit;
+  final VoidCallback onCreate;
+
+  /// [onAbrir]: detalhes do anúncio e times interessados.
+  final ValueChanged<AnuncioPartida> onEdit, onAbrir;
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +78,7 @@ class AdsScreen extends StatelessWidget {
                   }
                 },
                 onDelete: () => _excluir(context, ad, recarregar),
-                onConversations: onConversations,
+                onAbrir: () => onAbrir(ad),
               ),
             ),
         ],
@@ -124,10 +127,10 @@ class _AnuncioPainel extends StatelessWidget {
     required this.onEdit,
     required this.onToggle,
     required this.onDelete,
-    required this.onConversations,
+    required this.onAbrir,
   });
   final AnuncioPartida ad;
-  final VoidCallback onEdit, onToggle, onDelete, onConversations;
+  final VoidCallback onEdit, onToggle, onDelete, onAbrir;
 
   @override
   Widget build(BuildContext context) {
@@ -169,10 +172,7 @@ class _AnuncioPainel extends StatelessWidget {
                   ],
                 ),
               ),
-              TagPill(
-                ad.status.rotulo,
-                green: ad.status == StatusAnuncio.ativo,
-              ),
+              seloDaSituacao(situacaoDoAnuncio(ad)),
             ],
           ),
           const Divider(height: 20),
@@ -180,33 +180,37 @@ class _AnuncioPainel extends StatelessWidget {
             spacing: 6,
             runSpacing: 5,
             children: [
-              TextButton.icon(
-                onPressed: onEdit,
-                icon: const Icon(Icons.edit_outlined, size: 15),
-                label: const Text('Editar'),
-              ),
-              if (ad.status == StatusAnuncio.ativo || pausado)
+              // Mesmas regras do banco: encerrado e expirado ficam congelados.
+              if (ad.podeEditar)
+                TextButton.icon(
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('Editar'),
+                ),
+              if (ad.podeEditar)
                 TextButton(
                   onPressed: onToggle,
                   child: Text(pausado ? 'Reativar anúncio' : 'Pausar anúncio'),
                 ),
               TextButton.icon(
-                onPressed: onConversations,
+                onPressed: onAbrir,
                 icon: const Icon(Icons.person_outline, size: 15),
                 label: Text('Interessados · ${ad.totalSolicitacoes}'),
               ),
-              TextButton.icon(
-                onPressed: onDelete,
-                icon: const Icon(
-                  Icons.delete_outline,
-                  size: 15,
-                  color: Colors.red,
+              // Com partida confirmada, o anúncio não pode ser excluído.
+              if (ad.podeExcluir)
+                TextButton.icon(
+                  onPressed: onDelete,
+                  icon: const Icon(
+                    Icons.delete_outline,
+                    size: 15,
+                    color: Colors.red,
+                  ),
+                  label: const Text(
+                    'Excluir',
+                    style: TextStyle(color: Colors.red),
+                  ),
                 ),
-                label: const Text(
-                  'Excluir',
-                  style: TextStyle(color: Colors.red),
-                ),
-              ),
             ],
           ),
         ],

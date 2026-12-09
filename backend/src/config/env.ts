@@ -51,8 +51,14 @@ const schema = z.object({
    * Git. Vazio: push desligado (as notificações internas continuam).
    */
   FIREBASE_CREDENCIAIS: vazioComoAusente(z.string().min(1).optional()),
-  /** Intervalo da fila de envio de push, em milissegundos. */
-  PUSH_INTERVALO_MS: z.coerce.number().int().min(500).default(3000),
+  /**
+   * Varredura de segurança da fila de push, em milissegundos. O envio normal é
+   * imediato: a API acorda a fila assim que cada evento é concluído. A varredura
+   * só cuida das novas tentativas e de eventos criados fora da API.
+   */
+  PUSH_INTERVALO_MS: z.coerce.number().int().min(500).default(10_000),
+  /** Envio que levou mais que isso (evento → Firebase) é registrado como atrasado. */
+  PUSH_ALERTA_ATRASO_MS: z.coerce.number().int().min(100).default(5_000),
   /** SHA-256 do certificado de assinatura do app, para os Android App Links (assetlinks.json). */
   ANDROID_CERT_SHA256: vazioComoAusente(z.string().regex(/^([0-9A-F]{2}:){31}[0-9A-F]{2}(,([0-9A-F]{2}:){31}[0-9A-F]{2})*$/i).optional()),
 });
