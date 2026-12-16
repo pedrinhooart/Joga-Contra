@@ -89,7 +89,9 @@ class HomeScreen extends StatelessWidget {
                     value: time.mediaAvaliacao == null
                         ? '–'
                         : Formatos.decimal(time.mediaAvaliacao!),
-                    label: 'Avaliação geral',
+                    label: time.mediaAvaliacao == null
+                        ? 'Sem avaliações'
+                        : 'Avaliação geral',
                   ),
                 ),
               ],

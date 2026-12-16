@@ -447,10 +447,13 @@ class ProfileScreen extends StatelessWidget {
                         ),
                         Expanded(
                           child: _ProfileStat(
+                            // Sem avaliações: nenhuma nota automática.
                             value: time.mediaAvaliacao == null
-                                ? '–'
+                                ? 'Sem avaliações'
                                 : '${Formatos.decimal(time.mediaAvaliacao!)} ★',
-                            label: 'Avaliação geral',
+                            label: time.totalAvaliacoes == 0
+                                ? 'Avaliação geral'
+                                : 'Avaliação geral · ${time.totalAvaliacoes} ${time.totalAvaliacoes == 1 ? 'avaliação' : 'avaliações'}',
                           ),
                         ),
                       ],
@@ -1011,10 +1014,14 @@ class ConfirmationScreen extends StatelessWidget {
     required this.idPartida,
     required this.onChat,
     required this.onCancel,
+    this.onAvaliar,
   });
   final String idPartida;
   final ValueChanged<String> onChat;
   final ValueChanged<Partida> onCancel;
+
+  /// Partida concluída e ainda sem a avaliação do meu time.
+  final ValueChanged<Partida>? onAvaliar;
 
   @override
   Widget build(BuildContext context) {
@@ -1025,6 +1032,12 @@ class ConfirmationScreen extends StatelessWidget {
       builder: (context, partida, _) {
         final adversario = partida.adversarioDe(meuTime.id);
         final cancelada = partida.status == StatusPartida.cancelada;
+        // Concluída: nome e escudo do meu time no dia do jogo (histórico).
+        final eu = partida.concluida
+            ? (partida.timeAnunciante.id == meuTime.id
+                  ? partida.timeAnunciante
+                  : partida.timeAdversario)
+            : null;
         return ListView(
           padding: const EdgeInsets.fromLTRB(18, 28, 18, 28),
           children: [
@@ -1052,7 +1065,7 @@ class ConfirmationScreen extends StatelessWidget {
             Text(
               switch (partida.status) {
                 StatusPartida.confirmada => 'Partida confirmada!',
-                StatusPartida.realizada => 'Partida realizada',
+                StatusPartida.realizada => 'Partida concluída',
                 StatusPartida.cancelada => 'Partida cancelada',
               },
               textAlign: TextAlign.center,
@@ -1064,6 +1077,14 @@ class ConfirmationScreen extends StatelessWidget {
                 'Chame a equipe. Seu próximo jogo já tem dia e hora.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppColors.muted, fontSize: 11),
+              ),
+            if (partida.concluida)
+              Text(
+                partida.avaliacaoPendente
+                    ? 'Encerrada no horário previsto. Que tal avaliar o adversário?'
+                    : 'Encerrada no horário previsto. Obrigado por avaliar!',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.muted, fontSize: 11),
               ),
             const SizedBox(height: 18),
             Panel(
@@ -1077,11 +1098,11 @@ class ConfirmationScreen extends StatelessWidget {
                         child: Column(
                           children: [
                             Crest(
-                              imagem: meuTime.urlEscudo,
-                              label: meuTime.siglaExibicao,
+                              imagem: eu?.urlEscudo ?? meuTime.urlEscudo,
+                              label: eu?.siglaExibicao ?? meuTime.siglaExibicao,
                             ),
                             Text(
-                              meuTime.nome,
+                              eu?.nome ?? meuTime.nome,
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
@@ -1141,8 +1162,14 @@ class ConfirmationScreen extends StatelessWidget {
                   _Info(
                     icon: Icons.access_time,
                     label: 'Horário',
-                    value: Formatos.hora(partida.dataHoraInicio),
+                    value: horarioDaPartidaTexto(partida),
                   ),
+                  if (partida.concluida)
+                    _Info(
+                      icon: Icons.flag_outlined,
+                      label: 'Status',
+                      value: StatusPartida.realizada.rotulo,
+                    ),
                   _Info(
                     icon: Icons.place_outlined,
                     label: 'Local',
@@ -1154,6 +1181,15 @@ class ConfirmationScreen extends StatelessWidget {
                       ].join(' · '),
                     ].join('\n'),
                   ),
+                  if (partida.concluida) ...[
+                    const Divider(height: 22),
+                    _SituacaoAvaliacao(
+                      partida: partida,
+                      onAvaliar: onAvaliar == null
+                          ? null
+                          : () => onAvaliar!(partida),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   ActionButton(
                     'Abrir localização',
@@ -1187,6 +1223,65 @@ class ConfirmationScreen extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Avaliação de uma partida concluída: pendente (com o botão) ou já feita.
+class _SituacaoAvaliacao extends StatelessWidget {
+  const _SituacaoAvaliacao({required this.partida, this.onAvaliar});
+  final Partida partida;
+  final VoidCallback? onAvaliar;
+
+  @override
+  Widget build(BuildContext context) {
+    final minha = partida.minhaAvaliacao;
+    if (partida.avaliacaoPendente) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: TagPill('Avaliação pendente', orange: true),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Conte como foi jogar contra esse time. A avaliação é opcional.',
+            style: TextStyle(color: AppColors.muted, fontSize: 11),
+          ),
+          if (onAvaliar != null) ...[
+            const SizedBox(height: 10),
+            ActionButton(
+              'Avaliar equipe',
+              icon: Icons.star,
+              expand: true,
+              onPressed: onAvaliar,
+            ),
+          ],
+        ],
+      );
+    }
+    final nota = minha?.nota?.round();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const TagPill('Avaliada', green: true),
+        if (nota != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            '${'★' * nota}${'☆' * (5 - nota)}  ${NovaAvaliacao.descricao(nota)}',
+            style: const TextStyle(color: AppColors.green, fontSize: 13),
+          ),
+        ],
+        if (minha?.comentario?.isNotEmpty ?? false)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '“${minha!.comentario}”',
+              style: const TextStyle(color: AppColors.muted, fontSize: 11),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1227,6 +1322,8 @@ class _Info extends StatelessWidget {
   );
 }
 
+/// Avaliação da equipe adversária: 1 a 5 estrelas e comentário opcional.
+/// Não é obrigatória; pode ser feita depois, pelo histórico.
 class ReviewScreen extends StatefulWidget {
   const ReviewScreen({
     super.key,
@@ -1240,7 +1337,7 @@ class ReviewScreen extends StatefulWidget {
 }
 
 class _ReviewScreenState extends State<ReviewScreen> {
-  final ratings = <int, int>{};
+  int nota = 0;
   final comentario = TextEditingController();
   bool enviando = false;
 
@@ -1253,15 +1350,15 @@ class _ReviewScreenState extends State<ReviewScreen> {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final criterios = app.referencias.criteriosAvaliacao;
-    final adversario = widget.partida.adversarioDe(app.time!.id);
+    final p = widget.partida;
+    final adversario = p.adversarioDe(app.time!.id);
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 22, 18, 28),
       children: [
         const PageTitle(
           'Como foi o jogo?',
           subtitle:
-              'Sua avaliação ajuda a construir uma comunidade que joga junto.',
+              'Avalie a equipe adversária. Sua opinião ajuda a comunidade a encontrar bons jogos.',
         ),
         Panel(
           child: Column(
@@ -1273,20 +1370,23 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     imagem: adversario.urlEscudo,
                     label: adversario.siglaExibicao,
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          adversario.nome,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        Text(
-                          '${Formatos.dataCurta(widget.partida.dataHoraInicio)} · ${widget.partida.nomeLocal}',
-                          style: const TextStyle(
+                        const Text(
+                          'Equipe adversária',
+                          style: TextStyle(
                             color: AppColors.muted,
                             fontSize: 10,
+                          ),
+                        ),
+                        Text(
+                          adversario.nome,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
                           ),
                         ),
                       ],
@@ -1294,74 +1394,119 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              for (final criterio in criterios)
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        criterio.nome,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+              const Divider(height: 24),
+              _Info(
+                icon: Icons.sports_soccer_outlined,
+                label: 'Partida',
+                value: 'Amistoso · ${p.modalidade.nome}',
+              ),
+              _Info(
+                icon: Icons.calendar_today_outlined,
+                label: 'Data',
+                value: Formatos.dataComAno(p.dataHoraInicio),
+              ),
+              _Info(
+                icon: Icons.access_time,
+                label: 'Horário',
+                value: horarioDaPartidaTexto(p),
+              ),
+              _Info(
+                icon: Icons.place_outlined,
+                label: 'Local',
+                value: '${p.nomeLocal}\n${p.cidade}, ${p.siglaEstado}',
+              ),
+              const Divider(height: 24),
+              const Text(
+                'Sua nota',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var estrela = 1; estrela <= 5; estrela++)
+                    IconButton(
+                      key: Key('estrela-$estrela'),
+                      tooltip:
+                          '$estrela ${estrela == 1 ? 'estrela' : 'estrelas'}: ${NovaAvaliacao.descricao(estrela)}',
+                      onPressed: enviando
+                          ? null
+                          : () => setState(() => nota = estrela),
+                      icon: Icon(
+                        nota >= estrela ? Icons.star : Icons.star_border,
+                        size: 36,
+                        color: nota >= estrela
+                            ? const Color(0xFFF2B844)
+                            : const Color(0xFFB9C2BA),
                       ),
                     ),
-                    for (var star = 1; star <= 5; star++)
-                      IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 27),
-                        onPressed: () =>
-                            setState(() => ratings[criterio.id] = star),
-                        icon: Icon(
-                          Icons.star,
-                          size: 21,
-                          color: (ratings[criterio.id] ?? 0) >= star
-                              ? const Color(0xFFF2B844)
-                              : const Color(0xFFDCE1DC),
-                        ),
-                      ),
-                  ],
+                ],
+              ),
+              Center(
+                child: Text(
+                  nota == 0
+                      ? 'Toque nas estrelas para dar sua nota.'
+                      : '$nota de 5 · ${NovaAvaliacao.descricao(nota)}',
+                  key: const Key('descricao-nota'),
+                  style: TextStyle(
+                    color: nota == 0 ? AppColors.muted : AppColors.green,
+                    fontWeight: nota == 0 ? FontWeight.w500 : FontWeight.w800,
+                    fontSize: 13,
+                  ),
                 ),
-              const SizedBox(height: 10),
+              ),
+              const SizedBox(height: 16),
               TextField(
                 controller: comentario,
-                maxLines: 3,
-                maxLength: 1000,
+                enabled: !enviando,
+                minLines: 2,
+                maxLines: 5,
+                maxLength: NovaAvaliacao.limiteComentario,
+                textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(
-                  labelText: 'Deixe um comentário',
+                  labelText: 'Comentário (opcional)',
                   hintText:
-                      'Conte como foi a experiência de jogar com esse time.',
+                      'Conte como foi a experiência de jogar contra esse time.',
                 ),
               ),
               const SizedBox(height: 12),
+              if (enviando)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: LinearProgressIndicator(minHeight: 3),
+                ),
               ActionButton(
                 enviando ? 'Enviando…' : 'Enviar avaliação',
                 icon: Icons.star,
                 expand: true,
-                onPressed: enviando ? null : () => _enviar(criterios),
+                onPressed: enviando ? null : _enviar,
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'A avaliação não é obrigatória. Se preferir, avalie depois pelo histórico em Meus Jogos.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.muted, fontSize: 11),
         ),
       ],
     );
   }
 
-  Future<void> _enviar(List<ItemReferencia> criterios) async {
-    if (ratings.length < criterios.length) {
-      _avisar(context, 'Avalie todos os critérios antes de enviar.');
+  Future<void> _enviar() async {
+    if (nota == 0) {
+      _avisar(context, 'Escolha de 1 a 5 estrelas antes de enviar.');
       return;
     }
     setState(() => enviando = true);
     try {
+      final texto = comentario.text.trim();
       await widget.onSubmit(
         NovaAvaliacao(
           idPartida: widget.partida.id,
-          notas: Map.of(ratings),
-          comentario: comentario.text.trim().isEmpty
-              ? null
-              : comentario.text.trim(),
+          nota: nota,
+          comentario: texto.isEmpty ? null : texto,
         ),
       );
     } finally {

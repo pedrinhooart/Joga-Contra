@@ -356,6 +356,8 @@ CREATE TABLE partidas (
   id_modalidade          TINYINT UNSIGNED NOT NULL,
   quantidade_jogadores   TINYINT UNSIGNED NULL,
   data_hora_inicio       DATETIME(3) NOT NULL COMMENT 'UTC.',
+  duracao_minutos        SMALLINT UNSIGNED NULL
+                           COMMENT 'Duração combinada (cópia do anúncio). NULL nas partidas anteriores à versão 19.',
   nome_local             VARCHAR(160) NOT NULL,
   endereco               VARCHAR(255) NULL,
   cidade                 VARCHAR(100) NOT NULL,
@@ -371,6 +373,13 @@ CREATE TABLE partidas (
   motivo_cancelamento    VARCHAR(500) NULL,
   data_cancelamento      DATETIME(3) NULL,
   data_realizacao        DATETIME(3) NULL,
+  -- Histórico: nome e escudo dos times no encerramento (editar o time depois não muda).
+  nome_time_anunciante   VARCHAR(120) NULL COMMENT 'Histórico: nome no encerramento.',
+  sigla_time_anunciante  VARCHAR(4) NULL,
+  url_escudo_anunciante  VARCHAR(500) NULL,
+  nome_time_adversario   VARCHAR(120) NULL COMMENT 'Histórico: nome no encerramento.',
+  sigla_time_adversario  VARCHAR(4) NULL,
+  url_escudo_adversario  VARCHAR(500) NULL,
   data_criacao           DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT 'Momento da confirmação.',
   data_atualizacao       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   chave_ativa            TINYINT UNSIGNED
@@ -392,6 +401,7 @@ CREATE TABLE partidas (
   CONSTRAINT vr_partidas_id CHECK (REGEXP_LIKE(id_partida, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', 'c')),
   CONSTRAINT vr_partidas_times_distintos CHECK (id_time_anunciante <> id_time_adversario),
   CONSTRAINT vr_partidas_quantidade_jogadores CHECK (quantidade_jogadores BETWEEN 5 AND 30),
+  CONSTRAINT vr_partidas_duracao CHECK (duracao_minutos IS NULL OR duracao_minutos BETWEEN 15 AND 600),
   CONSTRAINT vr_partidas_valor_aluguel CHECK (valor_aluguel_por_time IS NULL OR valor_aluguel_por_time >= 0),
   CONSTRAINT vr_partidas_latitude CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90),
   CONSTRAINT vr_partidas_longitude CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
@@ -420,6 +430,10 @@ CREATE TABLE avaliacoes (
   id_partida        CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   id_time_avaliador CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   id_time_avaliado  CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  id_usuario_avaliador CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL
+    COMMENT 'Capitão que avaliou. NULL só nas avaliações anteriores à versão 19.',
+  nota              TINYINT UNSIGNED NULL
+    COMMENT 'Nota geral, 1 a 5 estrelas. NULL só nas antigas (vale a média dos critérios).',
   comentario        VARCHAR(1000) NULL,
   data_criacao      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id_avaliacao),
@@ -427,6 +441,8 @@ CREATE TABLE avaliacoes (
   CONSTRAINT ce_avaliacoes_partidas FOREIGN KEY (id_partida) REFERENCES partidas (id_partida),
   CONSTRAINT ce_avaliacoes_time_avaliador FOREIGN KEY (id_time_avaliador) REFERENCES times (id_time),
   CONSTRAINT ce_avaliacoes_time_avaliado FOREIGN KEY (id_time_avaliado) REFERENCES times (id_time),
+  CONSTRAINT ce_avaliacoes_usuario_avaliador FOREIGN KEY (id_usuario_avaliador) REFERENCES usuarios (id_usuario),
+  CONSTRAINT vr_avaliacoes_nota CHECK (nota IS NULL OR nota BETWEEN 1 AND 5),
   CONSTRAINT vr_avaliacoes_id CHECK (REGEXP_LIKE(id_avaliacao, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', 'c')),
   CONSTRAINT vr_avaliacoes_times_distintos CHECK (id_time_avaliador <> id_time_avaliado),
   INDEX ind_avaliacoes_time_avaliado (id_time_avaliado, data_criacao)

@@ -8,6 +8,13 @@
 USE joga_contra_v2;
 
 -- Estatísticas do time: Time.totalPartidasRealizadas / mediaAvaliacao / totalAvaliacoes.
+-- Nota efetiva de cada avaliação: a geral (estrelas) ou, nas antigas, a média dos critérios.
+CREATE VIEW vis_notas_avaliacoes AS
+SELECT a.id_avaliacao, a.id_partida, a.id_time_avaliador, a.id_time_avaliado, a.id_usuario_avaliador,
+       COALESCE(a.nota, (SELECT AVG(n.nota) FROM notas_avaliacao n WHERE n.id_avaliacao = a.id_avaliacao)) AS nota,
+       a.comentario, a.data_criacao
+  FROM avaliacoes a;
+
 CREATE VIEW vis_estatisticas_times AS
 SELECT t.id_time,
        COALESCE(pr.total_partidas_realizadas, 0) AS total_partidas_realizadas,
@@ -21,12 +28,12 @@ SELECT t.id_time,
                 SELECT id_time_adversario FROM partidas WHERE status = 'realizada') AS x
          GROUP BY x.id_time) AS pr ON pr.id_time = t.id_time
   LEFT JOIN (
-        SELECT a.id_time_avaliado AS id_time,
-               COUNT(DISTINCT a.id_avaliacao) AS total_avaliacoes,
-               ROUND(AVG(n.nota), 1) AS media_avaliacao
-          FROM avaliacoes a
-          JOIN notas_avaliacao n ON n.id_avaliacao = a.id_avaliacao
-         GROUP BY a.id_time_avaliado) AS av ON av.id_time = t.id_time;
+        SELECT v.id_time_avaliado AS id_time,
+               COUNT(*) AS total_avaliacoes,
+               ROUND(AVG(v.nota), 1) AS media_avaliacao
+          FROM vis_notas_avaliacoes v
+         WHERE v.nota IS NOT NULL
+         GROUP BY v.id_time_avaliado) AS av ON av.id_time = t.id_time;
 
 -- Perfil público do time (sem e-mail/telefone pessoal do capitão).
 CREATE VIEW vis_perfis_times AS

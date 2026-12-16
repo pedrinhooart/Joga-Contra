@@ -83,7 +83,8 @@ SET @an1 = 'b1111111-1111-4111-8111-111111111111', @an2 = 'b2222222-2222-4222-82
 SET @s2 = 'c2222222-2222-4222-8222-222222222222', @s3 = 'c3333333-3333-4333-8333-333333333333',
     @s4 = 'c4444444-4444-4444-8444-444444444444', @s5 = 'c5555555-5555-4555-8555-555555555555',
     @s6 = 'c6666666-6666-4666-8666-666666666666', @s7 = 'c7777777-7777-4777-8777-777777777777',
-    @s8 = 'c8888888-8888-4888-8888-888888888888';
+    @s8 = 'c8888888-8888-4888-8888-888888888888', @s9 = 'c9191919-9191-4919-8919-919191919191',
+    @an6 = 'b6666666-6666-4666-8666-666666666666';
 
 INSERT INTO usuarios (id_usuario, nome, email, hash_senha, sigla_estado) VALUES
   (@u1, 'Capitão Teste A', 'teste.a@example.com', @hash, 'SP'),
@@ -266,7 +267,45 @@ DO SLEEP(4);
 CALL proc_marcar_partidas_realizadas(0);
 CALL teste_verificar('Rotina marca partida vencida como realizada e convida os dois capitães a avaliar',
   (SELECT status = 'realizada' AND data_realizacao IS NOT NULL FROM partidas WHERE id_partida = @p2)
-  AND (SELECT COUNT(*) FROM notificacoes WHERE tipo = 'avaliacao_pendente' AND id_partida = @p2) = 2);
+  AND (SELECT COUNT(*) FROM notificacoes WHERE tipo = 'avaliacao_pendente' AND id_partida = @p2
+         AND titulo = 'Partida concluída!' AND chave_evento = CONCAT('partida_concluida:', @p2)) = 2
+  AND EXISTS (SELECT 1 FROM notificacoes WHERE id_partida = @p2 AND id_usuario_destinatario = @u1
+                AND mensagem = 'A partida contra o time Teste D FC foi concluída. Avalie a equipe adversária e compartilhe sua experiência.'));
+CALL teste_verificar('Encerramento grava o histórico dos times (nome no dia do jogo)',
+  (SELECT nome_time_anunciante = 'Teste A FC' AND nome_time_adversario = 'Teste D FC' FROM partidas WHERE id_partida = @p2));
+CALL teste_deve_falhar('Histórico da partida é imutável',
+  CONCAT("UPDATE partidas SET nome_time_adversario = 'Outro nome' WHERE id_partida = '", @p2, "'"));
+UPDATE times SET nome = 'Teste D Renomeado' WHERE id_time = @t4;
+CALL teste_verificar('Renomear o time não muda o histórico da partida concluída',
+  (SELECT nome_time_adversario = 'Teste D FC' FROM partidas WHERE id_partida = @p2));
+UPDATE times SET nome = 'Teste D FC' WHERE id_time = @t4;
+
+-- Encerramento pela duração (19): fim = início + duração, com relógio informado.
+INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico,
+  quantidade_jogadores, data_hora_inicio, duracao_minutos, cidade, sigla_estado, nome_local)
+VALUES (@an6, @t2, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 2 DAY, 60, 'São Paulo', 'SP', 'Campo 6');
+INSERT INTO solicitacoes_confronto (id_solicitacao, id_anuncio, id_time_solicitante) VALUES (@s9, @an6, @t3);
+CALL proc_confirmar_solicitacao(@s9, @u3);
+CALL proc_confirmar_solicitacao(@s9, @u2);
+SET @p3 = (SELECT id_partida FROM partidas WHERE id_anuncio = @an6);
+SET @inicio3 = (SELECT data_hora_inicio FROM partidas WHERE id_partida = @p3);
+CALL teste_verificar('Partida copia a duração do anúncio', (SELECT duracao_minutos = 60 FROM partidas WHERE id_partida = @p3));
+CALL teste_deve_falhar('Duração da partida é imutável',
+  CONCAT("UPDATE partidas SET duracao_minutos = 90 WHERE id_partida = '", @p3, "'"));
+CALL proc_concluir_partida(@p3, @inicio3 + INTERVAL 59 MINUTE, 0, @concluida);
+CALL teste_verificar('Antes do fim previsto (início + 60 min) a partida segue confirmada',
+  @concluida = 0 AND (SELECT status = 'confirmada' FROM partidas WHERE id_partida = @p3));
+CALL proc_concluir_partida(@p3, @inicio3 + INTERVAL 60 MINUTE, 0, @concluida);
+CALL teste_verificar('No fim previsto a partida é concluída e registra o momento do encerramento',
+  @concluida = 1 AND (SELECT status = 'realizada' AND data_realizacao = @inicio3 + INTERVAL 60 MINUTE
+                        FROM partidas WHERE id_partida = @p3));
+CALL proc_concluir_partida(@p3, @inicio3 + INTERVAL 2 HOUR, 0, @concluida);
+CALL teste_verificar('Encerrar de novo não muda nada nem duplica avisos',
+  @concluida = 0 AND (SELECT COUNT(*) FROM notificacoes WHERE id_partida = @p3 AND tipo = 'avaliacao_pendente') = 2);
+CALL proc_concluir_partida(@p1, UTC_TIMESTAMP(3) + INTERVAL 30 DAY, 0, @concluida);
+CALL teste_verificar('Partida cancelada não é concluída nem gera convite de avaliação',
+  @concluida = 0 AND (SELECT status = 'cancelada' FROM partidas WHERE id_partida = @p1)
+  AND NOT EXISTS (SELECT 1 FROM notificacoes WHERE id_partida = @p1 AND tipo = 'avaliacao_pendente'));
 CALL teste_executar('Placar registrado após a partida realizada',
   CONCAT("UPDATE partidas SET gols_anunciante = 3, gols_adversario = 2 WHERE id_partida = '", @p2, "'"));
 
@@ -275,8 +314,16 @@ CALL teste_verificar('Rotina expira anúncio vencido e encerra solicitação pen
   (SELECT status = 'expirado' FROM anuncios_partidas WHERE id_anuncio = @an4)
   AND (SELECT status = 'encerrada' FROM solicitacoes_confronto WHERE id_solicitacao = 'c7777777-0000-4777-8777-777777777777'));
 
-INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, comentario)
-VALUES ('e2222222-2222-4222-8222-222222222222', @p2, @t1, @t4, 'Time pontual.');
+CALL teste_deve_falhar('Avaliação sem nota é rejeitada',
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador) VALUES ('e4444444-4444-4444-8444-444444444444', '", @p2, "', '", @t1, "', '", @t4, "', '", @u1, "')"));
+CALL teste_deve_falhar('Nota geral 6 é rejeitada',
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e4444444-4444-4444-8444-444444444444', '", @p2, "', '", @t1, "', '", @t4, "', '", @u1, "', 6)"));
+CALL teste_deve_falhar('Quem não é capitão do time avaliador não avalia',
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e4444444-4444-4444-8444-444444444444', '", @p2, "', '", @t1, "', '", @t4, "', '", @u4, "', 4)"));
+CALL teste_deve_falhar('Time não avalia a si mesmo',
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e4444444-4444-4444-8444-444444444444', '", @p2, "', '", @t1, "', '", @t1, "', '", @u1, "', 4)"));
+INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota, comentario)
+VALUES ('e2222222-2222-4222-8222-222222222222', @p2, @t1, @t4, @u1, 4, 'Time pontual.');
 INSERT INTO notas_avaliacao (id_avaliacao, id_criterio, nota) VALUES
   ('e2222222-2222-4222-8222-222222222222', 1, 5), ('e2222222-2222-4222-8222-222222222222', 2, 4),
   ('e2222222-2222-4222-8222-222222222222', 3, 5), ('e2222222-2222-4222-8222-222222222222', 4, 4);
@@ -285,14 +332,20 @@ CALL teste_deve_falhar('Nota 6 é rejeitada',
 CALL teste_deve_falhar('Nota 0 é rejeitada',
   "UPDATE notas_avaliacao SET nota = 0 WHERE id_avaliacao = 'e2222222-2222-4222-8222-222222222222' AND id_criterio = 1");
 CALL teste_deve_falhar('Segunda avaliação do mesmo time na mesma partida é rejeitada',
-  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado) VALUES ('e3333333-3333-4333-8333-333333333333', '", @p2, "', '", @t1, "', '", @t4, "')"));
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e3333333-3333-4333-8333-333333333333', '", @p2, "', '", @t1, "', '", @t4, "', '", @u1, "', 5)"));
 CALL teste_deve_falhar('Time que não jogou a partida não avalia',
-  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado) VALUES ('e3333333-3333-4333-8333-333333333333', '", @p2, "', '", @t2, "', '", @t4, "')"));
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e3333333-3333-4333-8333-333333333333', '", @p2, "', '", @t2, "', '", @t4, "', '", @u2, "', 5)"));
+CALL teste_deve_falhar('Partida cancelada não recebe avaliação',
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e3333333-3333-4333-8333-333333333333', '", @p1, "', '", @t1, "', '", @t2, "', '", @u1, "', 5)"));
+CALL teste_executar('O outro capitão avalia de forma independente, sem comentário',
+  CONCAT("INSERT INTO avaliacoes (id_avaliacao, id_partida, id_time_avaliador, id_time_avaliado, id_usuario_avaliador, nota) VALUES ('e5555555-5555-4555-8555-555555555555', '", @p3, "', '", @t3, "', '", @t2, "', '", @u3, "', 5)"));
 CALL teste_deve_falhar('Avaliação é imutável',
   "UPDATE avaliacoes SET comentario = 'editado' WHERE id_avaliacao = 'e2222222-2222-4222-8222-222222222222'");
-CALL teste_verificar('Estatísticas do time avaliado: 1 partida, média 4,5, 1 avaliação',
-  (SELECT total_partidas_realizadas = 1 AND media_avaliacao = 4.5 AND total_avaliacoes = 1
+CALL teste_verificar('Estatísticas do time avaliado: 1 partida, média 4 (nota geral prevalece), 1 avaliação',
+  (SELECT total_partidas_realizadas = 1 AND media_avaliacao = 4.0 AND total_avaliacoes = 1
      FROM vis_estatisticas_times WHERE id_time = @t4));
+CALL teste_verificar('Time sem avaliação fica sem média (nenhuma nota automática)',
+  (SELECT media_avaliacao IS NULL AND total_avaliacoes = 0 FROM vis_estatisticas_times WHERE id_time = @t3));
 CALL teste_verificar('Perfil público do time traz nome do capitão e estatísticas',
   (SELECT nome_capitao = 'Capitão Teste A' AND total_partidas_realizadas = 1 FROM vis_perfis_times WHERE id_time = @t1));
 

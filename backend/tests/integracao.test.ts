@@ -31,7 +31,8 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
   let app: any;
   let pool: any;
   let executarRotinas: () => Promise<void>;
-  let registrosPreservadosAfetados: () => Promise<{ anuncios: number; partidas: number }>;
+  let registrosPreservadosAfetados: () => Promise<{ anuncios: number }>;
+  let processarEncerramentos: (o: { agora?: Date; apenasPartidas?: string[] }) => Promise<{ concluidas: number }>;
 
   type Capitao = { token: string; idUsuario: string; idTime: string; nomeTime: string; email: string };
 
@@ -108,6 +109,7 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     app = (app as any)();
     ({ pool } = await import('../src/config/db.js'));
     ({ executarRotinas, registrosPreservadosAfetados } = await import('../src/services/rotinas.js'));
+    ({ processarEncerramentos } = await import('../src/services/encerramento.js'));
     const { env } = await import('../src/config/env.js');
     if (env.DB_PORT === 3306 && !env.ROTINAS_PRESERVAR_ATE) {
       throw new Error('Defina ROTINAS_PRESERVAR_ATE: sem ela, as rotinas podem alterar registros antigos.');
@@ -814,45 +816,51 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     expect((await api(c).get('/notificacoes')).body.data.map((n: any) => n.tipo)).toContain('solicitacao_encerrada');
   });
 
-  it('rotinas marcam partida realizada, expiram anúncio e liberam a avaliação', async (contexto) => {
-    // Os procedimentos são globais: com registro antigo vencido, o cenário não roda.
-    const preservados = await registrosPreservadosAfetados();
-    if (preservados.anuncios + preservados.partidas > 0) {
-      contexto.skip('Rotinas suspensas para não alterar registros preservados.');
-    }
-
+  it('encerramento pela duração libera a avaliação (critérios de versões antigas do app ainda aceitos)', async () => {
     const dono = await novoCapitao('Rotina');
     const rival = await novoCapitao('Rival Rotina');
-    const emBreve = () => new Date(Date.now() + 1500).toISOString();
-    const jogo = await publicar(dono, { dataHoraInicio: emBreve() });
-    const vencido = await publicar(dono, { dataHoraInicio: emBreve() });
+    const jogo = await publicar(dono);
     const s = await solicitar(rival, jogo.idAnuncio);
-    const pendente = await solicitar(rival, vencido.idAnuncio);
     // O aceite do dono confirma a partida.
     const { idPartida } = (await api(dono).patch(`/solicitacoes/${s.idSolicitacao}/confirmar`).expect(200)).body.data;
 
     const notas = [1, 2, 3, 4].map((idCriterio) => ({ idCriterio, nota: 5 }));
     expect((await api(dono).post(`/partidas/${idPartida}/avaliacoes`).send({ notas })).status).toBe(409);
 
-    await new Promise((fim) => setTimeout(fim, 1800));
-    await executarRotinas();
+    // Relógio simulado no fim previsto (início + duração do anúncio), só esta partida.
+    const { dataHoraFimPrevista } = (await api(dono).get(`/partidas/${idPartida}`)).body.data;
+    expect(await processarEncerramentos({ agora: new Date(dataHoraFimPrevista), apenasPartidas: [idPartida] })).toEqual({ concluidas: 1 });
 
     expect((await api(dono).get(`/partidas/${idPartida}`)).body.data.status).toBe('realizada');
-    expect((await api(dono).get(`/anuncios/${vencido.idAnuncio}`)).body.data.status).toBe('expirado');
-    expect((await api(rival).get(`/solicitacoes/${pendente.idSolicitacao}`)).body.data.status).toBe('encerrada');
     expect((await api(dono).get('/notificacoes')).body.data.map((n: any) => n.tipo)).toContain('avaliacao_pendente');
 
     expect((await api(dono).post(`/partidas/${idPartida}/avaliacoes`).send({ notas: notas.slice(1) })).status).toBe(400);
     const avaliacao = await api(dono).post(`/partidas/${idPartida}/avaliacoes`).send({ notas, comentario: 'Pontuais.' });
     expect(avaliacao.status).toBe(201);
+    expect(avaliacao.body.data).toMatchObject({ nota: 5, comentario: 'Pontuais.' }); // nota geral = média dos critérios
     expect((await api(dono).post(`/partidas/${idPartida}/avaliacoes`).send({ notas })).status).toBe(409);
 
     expect((await api(dono).get(`/partidas/${idPartida}`)).body.data.avaliadaPeloMeuTime).toBe(true);
     expect((await api(rival).get(`/partidas/${idPartida}`)).body.data.avaliadaPeloMeuTime).toBe(false);
     const recebidas = (await api(dono).get(`/times/${rival.idTime}/avaliacoes`)).body.data;
-    expect(recebidas[0]).toMatchObject({ notaMedia: 5, comentario: 'Pontuais.' });
+    expect(recebidas[0]).toMatchObject({ nota: 5, notaMedia: 5, comentario: 'Pontuais.' });
     const perfil = (await api(dono).get(`/times/${rival.idTime}`)).body.data;
     expect(perfil).toMatchObject({ totalPartidasRealizadas: 1, totalAvaliacoes: 1, mediaAvaliacao: 5 });
+  });
+
+  it('rotina expira anúncio vencido e encerra a solicitação pendente', async (contexto) => {
+    // O procedimento de expiração é global: com anúncio antigo vencido, o cenário não roda.
+    if ((await registrosPreservadosAfetados()).anuncios > 0) {
+      contexto.skip('Expiração suspensa para não alterar registros preservados.');
+    }
+    const dono = await novoCapitao('Expira');
+    const rival = await novoCapitao('Rival Expira');
+    const vencido = await publicar(dono, { dataHoraInicio: new Date(Date.now() + 1500).toISOString() });
+    const pendente = await solicitar(rival, vencido.idAnuncio);
+    await new Promise((fim) => setTimeout(fim, 1800));
+    await executarRotinas();
+    expect((await api(dono).get(`/anuncios/${vencido.idAnuncio}`)).body.data.status).toBe('expirado');
+    expect((await api(rival).get(`/solicitacoes/${pendente.idSolicitacao}`)).body.data.status).toBe('encerrada');
   });
 
   // Recuperação de senha: tests/recuperacao-senha.integracao.test.ts (com servidor SMTP local).

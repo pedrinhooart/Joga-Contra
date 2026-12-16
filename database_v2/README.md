@@ -22,12 +22,12 @@ Banco novo, em português, criado a partir de [docs/AUDITORIA_DADOS_DINAMICOS.md
 
 | Ordem | Arquivo | Conteúdo | Pode repetir? |
 |---|---|---|---|
-| 1 | [01_esquema.sql](01_esquema.sql) | Banco, 17 tabelas, PKs, 35 FKs, UNIQUEs, 66 CHECKs, índices | Não: falha se as tabelas já existirem (proteção contra sobrescrita) |
-| 2 | [02_rotinas.sql](02_rotinas.sql) | 15 gatilhos, 1 função (`fn_inicio_local`) e 7 procedimentos transacionais; evento opcional comentado | Não (falha se já existirem) |
+| 1 | [01_esquema.sql](01_esquema.sql) | Banco, 22 tabelas, PKs, 42 FKs, UNIQUEs, 77 CHECKs, índices | Não: falha se as tabelas já existirem (proteção contra sobrescrita) |
+| 2 | [02_rotinas.sql](02_rotinas.sql) | 17 gatilhos, 2 funções (`fn_inicio_local`, `fn_quando_texto`) e 8 procedimentos transacionais; evento opcional comentado | Não (falha se já existirem) |
 | 3 | [03_dados_referencia.sql](03_dados_referencia.sql) | Estados, modalidades, categorias, níveis, mandos, critérios | **Sim** (idempotente) |
-| 4 | [04_visoes.sql](04_visoes.sql) | 4 visões com os dados calculados para a API | Não (falha se já existirem) |
+| 4 | [04_visoes.sql](04_visoes.sql) | 5 visões com os dados calculados para a API | Não (falha se já existirem) |
 | 5 | [05_validacao.sql](05_validacao.sql) | Somente `SELECT`/`EXPLAIN`: confere a estrutura e traz consultas de exemplo | Sim |
-| 6 | [06_testes_regras.sql](06_testes_regras.sql) | 59 testes automáticos das regras. **Somente em banco de teste** | Sim (limpa o que cria) |
+| 6 | [06_testes_regras.sql](06_testes_regras.sql) | 75 testes automáticos das regras. **Somente em banco de teste** | Sim (limpa o que cria) |
 | 7 | [07_cadastro_simplificado.sql](07_cadastro_simplificado.sql) | Migração: categoria e quantidade de jogadores do time ficam opcionais (`vis_perfis_times` com `LEFT JOIN`). **Só para bancos criados antes**: 01 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 10/11/2026 | Sim (idempotente) |
 | 8 | [08_anuncio_simplificado.sql](08_anuncio_simplificado.sql) | Migração: anúncio sem categoria e quantidade obrigatórias, coluna `duracao_minutos`, busca com `LEFT JOIN` e chat só após o aceite (gatilho de mensagens). **Só para bancos criados antes**: 01, 02 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 10/11/2026 | Não (ADD COLUMN) |
 | 9 | [09_modalidades.sql](09_modalidades.sql) | Modalidades: Society/Futebol Sintético, Futsal (antes "Futebol de quadra"), Futebol de Campo e Futebol de Campo Reduzido. Só cadastro de referência; anúncios antigos mantêm o id. Aplicada no `joga_contra_v2` em 23/11/2026 | Sim (idempotente) |
@@ -40,6 +40,7 @@ Banco novo, em português, criado a partir de [docs/AUDITORIA_DADOS_DINAMICOS.md
 | 16 | [16_lembretes_preferencias.sql](16_lembretes_preferencias.sql) | Lembretes de jogo e preferências: tipo `lembrete_partida`, tabelas `lembretes_partidas` (controle: partida + tipo + horário, `enviado`/`pulado`) e `preferencias_notificacoes` (categorias por capitão; sem linha = tudo ativo) e gatilho `gat_notificacoes_antes_inserir` (categoria desativada: registra já lida, sem push). Não altera dados. **Só para bancos criados antes**: 01 e 02 já trazem o resultado. Aplicada no `joga_contra_v2` em 25/11/2026 | Não (CREATE TABLE) |
 | 17 | [17_reabrir_anuncio.sql](17_reabrir_anuncio.sql) | Ciclo do anúncio: partida confirmada e cancelada **antes do início** reabre o anúncio (`encerrado` → `ativo`). Coluna gerada `partidas.chave_ativa` + UNIQUE `un_partidas_anuncio_ativa` (no máximo **uma partida ativa** — confirmada ou realizada — por anúncio; as canceladas ficam no histórico); remove `un_partidas_anuncio` e `un_solicitacoes_confronto_confirmada`; recria o gatilho `gat_anuncios_partidas_antes_atualizar` e os procedimentos `proc_cancelar_partida` (novo 4º parâmetro `p_reabrir_anuncio`) e `proc_excluir_anuncio`. Não altera nem apaga dados. **Só para bancos criados antes**: 01 e 02 já trazem o resultado. Aplicada no `joga_contra_v2` em 09/12/2026 | Não (ADD COLUMN) |
 | 18 | [18_push_latencia.sql](18_push_latencia.sql) | Push imediato: coluna `envios_push.data_inicio_processamento` (primeira vez que a fila pegou o envio), para medir a espera na fila e o tempo até o Firebase aceitar (`npm run push:latencia`). Não altera nem apaga dados. **Só para bancos criados antes**: 01 já traz a coluna. Aplicada no `joga_contra_v2` em 09/12/2026 | Não (ADD COLUMN) |
+| 19 | [19_encerramento_avaliacoes.sql](19_encerramento_avaliacoes.sql) | Encerramento pela duração e avaliação entre equipes. Em `partidas`: `duracao_minutos` (copiada do anúncio na confirmação, de 15 a 600, imutável) e o retrato dos dois times no encerramento (`nome_time_*`, `sigla_time_*`, `url_escudo_*`, gravados uma única vez). Em `avaliacoes`: `nota` geral de 1 a 5 e `id_usuario_avaliador`, que o gatilho exige nas avaliações novas (nas antigas ficam NULL). Cria o procedimento `proc_concluir_partida` (uma partida por transação, com `FOR UPDATE`, idempotente) e reescreve `proc_marcar_partidas_realizadas` para usá-lo. Recria os gatilhos de partidas e de avaliações e as visões `vis_notas_avaliacoes` (nova) e `vis_estatisticas_times`. Não altera nem apaga dados. **Só para bancos criados antes**: 01, 02 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 16/12/2026 | Não (ADD COLUMN) |
 
 Nenhum script contém `DROP DATABASE` ou `DROP TABLE`. O 06 remove apenas os registros e os procedimentos auxiliares `teste_*` que ele mesmo criou.
 
@@ -55,7 +56,8 @@ As regras obrigatórias do pedido foram aplicadas. Nos pontos que a auditoria de
 | Nível técnico | **Obrigatório no anúncio** (regra 10). Opcional no time (o cadastro do app permite deixar em branco) |
 | Anúncio indisponível | Status `encerrado` (partida confirmada). Os outros status são `ativo`, `pausado` e `expirado` |
 | Partida cancelada | Cancelada **antes do início**, o anúncio volta a `ativo` e aceita novos desafios, se não foi excluído e não tem outra partida ativa. O capitão anunciante pode pedir para não reabrir (`p_reabrir_anuncio = FALSE`); o pedido do desafiante é ignorado. A solicitação aceita continua `confirmada` e a partida continua `cancelada` (histórico); as solicitações encerradas não voltam. Anúncio vencido nunca reabre |
-| Partida realizada | Rotina `proc_marcar_partidas_realizadas(3)`, a cada hora, 3 h após o início |
+| Partida realizada ("Concluído") | Fim = início + duração da partida (`partidas.duracao_minutos`, copiada do anúncio). A cada minuto, a API chama `proc_concluir_partida` para cada partida `confirmada` cujo fim já passou. Na mesma transação, o procedimento muda o status para `realizada`, grava em `data_realizacao` o horário efetivo do encerramento, guarda o retrato dos dois times e envia a notificação "Partida concluída!" aos dois capitães (`chave_evento` `partida_concluida:<id>`). Canceladas nunca são concluídas. Partidas antigas sem duração usam `HORAS_PARTIDA_REALIZADA` (padrão 3 h) |
+| Avaliação | Uma por time e partida (`un_avaliacoes_partida_avaliador`), só em partida `realizada`, só pelo capitão de um dos dois times e sempre sobre o adversário. Nota geral de 1 a 5 e comentário opcional. É imutável, então não há como sobrescrevê-la. Nenhum capitão é obrigado a avaliar |
 | Expiração de anúncio | Rotina `proc_expirar_anuncios()`, agendada pela API (há um evento MySQL opcional, comentado) |
 | Placar | Opcional, só em partida `realizada`, registrado pela API |
 | Vagas disponíveis | **Não incluído**: não existe no app nem no protótipo |
@@ -216,16 +218,18 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 | `id_time_cancelou` | uuid | N | FK `times`. Obrigatório quando cancelada (um dos dois times) |
 | `motivo_cancelamento` | VARCHAR(500) | N | |
 | `data_cancelamento` | data | N | Obrigatória quando cancelada |
-| `data_realizacao` | data | N | Obrigatória quando realizada |
+| `duracao_minutos` | SMALLINT UNSIGNED | N | Duração combinada (de 15 a 600), copiada do anúncio pelo gatilho na confirmação. Imutável. NULL nas partidas antigas |
+| `data_realizacao` | data | N | Obrigatória quando realizada: horário efetivo do encerramento |
+| `nome_time_anunciante`, `sigla_time_anunciante`, `url_escudo_anunciante` e os três `_adversario` | VARCHAR | N | Retrato dos times no encerramento, para que o histórico não mude se o time trocar de nome ou de escudo. Gravados uma única vez |
 | `data_criacao` | data | S | Momento da confirmação |
 | `data_atualizacao` | data | S | |
 | `chave_ativa` | TINYINT, gerada | — | 1 quando `confirmada` ou `realizada`, NULL quando `cancelada`. UNIQUE (`id_anuncio`, `chave_ativa`): no máximo uma partida ativa por anúncio |
 
 ### 3.10 `avaliacoes` e `notas_avaliacao`
 
-`avaliacoes`: `id_avaliacao` uuid PK · `id_partida` FK · `id_time_avaliador` FK · `id_time_avaliado` FK · `comentario` VARCHAR(1000) N · `data_criacao`. É **imutável** (por isso não tem `data_atualizacao`). Tem UN (`id_partida`, `id_time_avaliador`).
+`avaliacoes`: `id_avaliacao` uuid PK · `id_partida` FK · `id_time_avaliador` FK · `id_time_avaliado` FK · `id_usuario_avaliador` FK `usuarios` · `nota` TINYINT de 1 a 5 · `comentario` VARCHAR(1000) N · `data_criacao`. É **imutável** (por isso não tem `data_atualizacao`). Tem UN (`id_partida`, `id_time_avaliador`): uma avaliação por time e partida, também em pedidos simultâneos. O gatilho `gat_avaliacoes_antes_inserir` exige partida `realizada` entre os dois times, a nota e, em `id_usuario_avaliador`, o capitão do time avaliador. Essa exigência vale desde a migração 19: nas avaliações antigas os dois campos ficam NULL e a nota é a média dos critérios.
 
-`notas_avaliacao`: `id_avaliacao` FK + `id_criterio` FK formam a PK. `nota` TINYINT de 1 a 5, imutável.
+`notas_avaliacao`: `id_avaliacao` FK + `id_criterio` FK formam a PK. `nota` TINYINT de 1 a 5, imutável. Opcional desde a migração 19: o app atual envia só a nota geral e as versões antigas ainda enviam os critérios.
 
 ### 3.11 `notificacoes`
 
@@ -247,7 +251,8 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 
 | Visão | Colunas principais | Uso no app |
 |---|---|---|
-| `vis_estatisticas_times` | `id_time`, `total_partidas_realizadas`, `media_avaliacao` (1 casa), `total_avaliacoes` | Estatísticas do Início e do Perfil |
+| `vis_notas_avaliacoes` | Avaliação com `nota` efetiva (a nota geral ou, nas antigas, a média dos critérios) | Avaliações e reputação do time |
+| `vis_estatisticas_times` | `id_time`, `total_partidas_realizadas`, `media_avaliacao` (1 casa; NULL sem avaliações, nunca uma nota automática), `total_avaliacoes` | Estatísticas do Início e do Perfil |
 | `vis_perfis_times` | Time + nomes de categoria/nível + `nome_capitao` + estatísticas. **Sem e-mail ou telefone pessoal** | `GET /times/:id` |
 | `vis_anuncios_disponiveis` | Anúncio ativo, futuro e não excluído + time + nomes das referências + `total_solicitacoes` | Busca, Início, Mapa |
 | `vis_resumo_solicitacoes` | `ultima_mensagem`, `data_ultima_mensagem`, `nao_lidas_anunciante`, `nao_lidas_solicitante` | Lista de conversas |
@@ -425,7 +430,7 @@ Teste realizado: em 20 rodadas, duas sessões paralelas tentaram confirmar duas 
 | Hash de senha e de código de recuperação | Só armazena | Gera (bcrypt custo ≥ 12; SHA-256 do código) |
 | Autorização de leitura (quem vê o quê) | Visões sem dados pessoais | Filtra pelo time do usuário logado |
 | Criar `solicitacao_recebida`, `mensagem_recebida`, `anuncio_expirando` | Tabela e CHECK de tipo | Insere junto da ação, na mesma transação |
-| Rotinas temporais (expirar, marcar realizadas) | `proc_expirar_anuncios`, `proc_marcar_partidas_realizadas` | Agenda (cron/job) ou ativa o `EVENT` comentado |
+| Rotinas temporais (expirar, concluir partidas) | `proc_expirar_anuncios`, `proc_concluir_partida`, `proc_marcar_partidas_realizadas` | Agendadas pela API (encerramento a cada minuto, expiração a cada hora); há um `EVENT` opcional comentado |
 | Distância, paginação, busca por texto | Índices | Calcula e filtra |
 | Registro de placar | CHECK (só em realizada) | Define quem pode informar |
 
@@ -483,9 +488,10 @@ CALL proc_excluir_anuncio(?, ?);
 -- Pausar / reativar anúncio
 UPDATE anuncios_partidas SET status = 'pausado' WHERE id_anuncio = ? AND id_time = ?;
 
--- Rotinas agendadas (a cada hora)
-CALL proc_expirar_anuncios();
-CALL proc_marcar_partidas_realizadas(3);
+-- Rotinas agendadas
+CALL proc_expirar_anuncios();                                   -- a cada hora
+CALL proc_concluir_partida(?, UTC_TIMESTAMP(3), 180, @concluida); -- a cada minuto, por partida vencida; 180 = minutos para partidas sem duração
+CALL proc_marcar_partidas_realizadas(3);                        -- alternativa em lote (todas as vencidas)
 ```
 
 ---

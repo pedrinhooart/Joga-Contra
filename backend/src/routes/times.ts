@@ -91,41 +91,87 @@ timesRouter.put('/:idTime/escudo', limitarEnvios, imagemNoCorpo, async (req, res
     await armazenamento.remover(endereco).catch(() => {});
     throw erro;
   }
-  if (atual?.url_escudo) {
+  // O escudo antigo fica guardado se aparece no histórico de alguma partida concluída.
+  const [noHistorico] = atual?.url_escudo
+    ? await consultar(
+        pool,
+        'SELECT 1 FROM partidas WHERE url_escudo_anunciante = ? OR url_escudo_adversario = ? LIMIT 1',
+        [atual.url_escudo, atual.url_escudo],
+      )
+    : [];
+  if (atual?.url_escudo && !noHistorico) {
     await armazenamento.remover(atual.url_escudo).catch((e) => console.warn('Escudo antigo não removido:', e?.code));
   }
   res.json({ data: await obterTime(pool, idTime, true) });
 });
 
 
+/**
+ * Avaliações recebidas (mais recentes primeiro), com o nome do time avaliador
+ * no dia do jogo. `nota`: estrelas (nas antigas, média dos critérios).
+ */
 timesRouter.get('/:idTime/avaliacoes', async (req, res) => {
   const idTime = id.parse(req.params.idTime);
   const linhas = await consultar(
     pool,
-    `SELECT a.comentario, a.data_criacao, ROUND(AVG(n.nota), 1) AS nota_media,
-            t.id_time, t.nome, t.sigla, t.url_escudo, t.cidade, t.sigla_estado
-       FROM avaliacoes a
-       JOIN notas_avaliacao n ON n.id_avaliacao = a.id_avaliacao
-       JOIN times t ON t.id_time = a.id_time_avaliador
-      WHERE a.id_time_avaliado = ?
-      GROUP BY a.id_avaliacao, a.comentario, a.data_criacao, t.id_time, t.nome, t.sigla, t.url_escudo, t.cidade, t.sigla_estado
-      ORDER BY a.data_criacao DESC
+    `SELECT v.nota, v.comentario, v.data_criacao, t.id_time, t.sigla_estado, t.cidade,
+            COALESCE(IF(p.id_time_anunciante = v.id_time_avaliador, p.nome_time_anunciante, p.nome_time_adversario), t.nome) AS nome,
+            IF(COALESCE(p.nome_time_anunciante, p.nome_time_adversario) IS NULL, t.sigla,
+               IF(p.id_time_anunciante = v.id_time_avaliador, p.sigla_time_anunciante, p.sigla_time_adversario)) AS sigla,
+            IF(COALESCE(p.nome_time_anunciante, p.nome_time_adversario) IS NULL, t.url_escudo,
+               IF(p.id_time_anunciante = v.id_time_avaliador, p.url_escudo_anunciante, p.url_escudo_adversario)) AS url_escudo
+       FROM vis_notas_avaliacoes v
+       JOIN partidas p ON p.id_partida = v.id_partida
+       JOIN times t ON t.id_time = v.id_time_avaliador
+      WHERE v.id_time_avaliado = ? AND v.nota IS NOT NULL
+      ORDER BY v.data_criacao DESC
       LIMIT 50`,
     [idTime],
   );
   res.json({
-    data: linhas.map((r) => ({
-      notaMedia: r.nota_media,
-      comentario: r.comentario,
-      dataAvaliacao: dataIso(r.data_criacao),
-      timeAvaliador: {
-        idTime: r.id_time,
-        nome: r.nome,
-        sigla: r.sigla,
-        urlEscudo: r.url_escudo,
-        cidade: r.cidade,
-        siglaEstado: r.sigla_estado,
-      },
-    })),
+    data: linhas.map((r) => {
+      const nota = Math.round(Number(r.nota) * 10) / 10;
+      return {
+        nota,
+        notaMedia: nota, // nome anterior, mantido para versões antigas do app
+        comentario: r.comentario,
+        dataAvaliacao: dataIso(r.data_criacao),
+        timeAvaliador: {
+          idTime: r.id_time,
+          nome: r.nome,
+          sigla: r.sigla,
+          urlEscudo: r.url_escudo,
+          cidade: r.cidade,
+          siglaEstado: r.sigla_estado,
+        },
+      };
+    }),
+  });
+});
+
+/**
+ * Reputação: média das estrelas recebidas e quantidade de avaliações. Só conta
+ * avaliações registradas com nota; sem nenhuma, a média é null ("Sem
+ * avaliações"), nunca uma nota automática.
+ */
+timesRouter.get('/:idTime/reputacao', async (req, res) => {
+  const idTime = id.parse(req.params.idTime);
+  const [time] = await consultar(pool, 'SELECT media_avaliacao, total_avaliacoes FROM vis_estatisticas_times WHERE id_time = ?', [idTime]);
+  if (!time) throw new ApiError(404, 'Time não encontrado.', 'NOT_FOUND');
+  const faixas = await consultar(
+    pool,
+    `SELECT ROUND(nota) AS estrelas, COUNT(*) AS total FROM vis_notas_avaliacoes
+      WHERE id_time_avaliado = ? AND nota IS NOT NULL GROUP BY ROUND(nota)`,
+    [idTime],
+  );
+  const distribuicao = Object.fromEntries([1, 2, 3, 4, 5].map((e) => [e, 0]));
+  for (const f of faixas) distribuicao[Number(f.estrelas)] = Number(f.total);
+  res.json({
+    data: {
+      idTime,
+      mediaAvaliacao: time.media_avaliacao == null ? null : Number(time.media_avaliacao),
+      totalAvaliacoes: Number(time.total_avaliacoes),
+      distribuicao,
+    },
   });
 });

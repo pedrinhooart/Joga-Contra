@@ -6,38 +6,31 @@ import { env } from '../config/env.js';
 const UMA_HORA_MS = 60 * 60_000;
 
 /**
- * Quantos registros anteriores a ROTINAS_PRESERVAR_ATE cada rotina alteraria agora.
- * Os procedimentos do banco são globais e não aceitam filtro, por isso a proteção é aqui.
+ * Quantos anúncios anteriores a ROTINAS_PRESERVAR_ATE a expiração alteraria agora.
+ * O procedimento do banco é global e não aceita filtro, por isso a proteção é aqui.
+ * (O encerramento das partidas, em services/encerramento.ts, filtra os
+ * registros preservados na própria consulta e não precisa ser suspenso.)
  */
 export async function registrosPreservadosAfetados() {
   const corte = env.ROTINAS_PRESERVAR_ATE;
-  if (!corte) return { anuncios: 0, partidas: 0 };
+  if (!corte) return { anuncios: 0 };
   const [linhas] = await pool.query<RowDataPacket[]>(
-    `SELECT
-       (SELECT COUNT(*) FROM anuncios_partidas
-         WHERE status IN ('ativo', 'pausado') AND data_exclusao IS NULL
-           AND data_hora_inicio <= UTC_TIMESTAMP(3) AND data_criacao <= ?) AS anuncios,
-       (SELECT COUNT(*) FROM partidas
-         WHERE status = 'confirmada' AND data_criacao <= ?
-           AND data_hora_inicio <= UTC_TIMESTAMP(3) - INTERVAL ? HOUR) AS partidas`,
-    [corte, corte, env.HORAS_PARTIDA_REALIZADA],
+    `SELECT COUNT(*) AS anuncios FROM anuncios_partidas
+      WHERE status IN ('ativo', 'pausado') AND data_exclusao IS NULL
+        AND data_hora_inicio <= UTC_TIMESTAMP(3) AND data_criacao <= ?`,
+    [corte],
   );
-  return { anuncios: Number(linhas[0].anuncios), partidas: Number(linhas[0].partidas) };
+  return { anuncios: Number(linhas[0].anuncios) };
 }
 
-/** Expira anúncios vencidos e marca partidas como realizadas, sem tocar nos registros preservados. */
+/** Expira anúncios vencidos, sem tocar nos registros preservados. */
 export async function executarRotinas() {
-  const { anuncios, partidas } = await registrosPreservadosAfetados();
+  const { anuncios } = await registrosPreservadosAfetados();
   if (anuncios > 0) {
     console.warn(`Expiração de anúncios suspensa: alteraria ${anuncios} registro(s) preservado(s).`);
-  } else {
-    await pool.query('CALL proc_expirar_anuncios()');
+    return;
   }
-  if (partidas > 0) {
-    console.warn(`Marcação de partidas suspensa: alteraria ${partidas} registro(s) preservado(s).`);
-  } else {
-    await pool.query('CALL proc_marcar_partidas_realizadas(?)', [env.HORAS_PARTIDA_REALIZADA]);
-  }
+  await pool.query('CALL proc_expirar_anuncios()');
   // Anúncios expirados avisam os desafiantes: push na hora.
   void acordarFilaPush();
 }

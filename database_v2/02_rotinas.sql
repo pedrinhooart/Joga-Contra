@@ -256,6 +256,10 @@ BEGIN
                  WHERE id_solicitacao = NEW.id_solicitacao AND status = 'confirmada') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A partida exige uma solicitação confirmada pelas duas equipes.';
   END IF;
+  -- Duração combinada: cópia do anúncio (editar o anúncio depois não muda a partida).
+  IF NEW.duracao_minutos IS NULL THEN
+    SET NEW.duracao_minutos = (SELECT duracao_minutos FROM anuncios_partidas WHERE id_anuncio = NEW.id_anuncio);
+  END IF;
 END$$
 
 CREATE TRIGGER gat_partidas_antes_atualizar
@@ -271,11 +275,21 @@ BEGIN
      OR NOT (OLD.id_modalidade <=> NEW.id_modalidade)
      OR NOT (OLD.quantidade_jogadores <=> NEW.quantidade_jogadores)
      OR NOT (OLD.data_hora_inicio <=> NEW.data_hora_inicio)
+     OR NOT (OLD.duracao_minutos <=> NEW.duracao_minutos)
      OR NOT (OLD.nome_local <=> NEW.nome_local) OR NOT (OLD.endereco <=> NEW.endereco)
      OR NOT (OLD.cidade <=> NEW.cidade) OR NOT (OLD.sigla_estado <=> NEW.sigla_estado)
      OR NOT (OLD.latitude <=> NEW.latitude) OR NOT (OLD.longitude <=> NEW.longitude)
      OR NOT (OLD.valor_aluguel_por_time <=> NEW.valor_aluguel_por_time) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Os dados combinados da partida não podem ser alterados.';
+  END IF;
+  -- Histórico dos times: gravado uma vez, no encerramento.
+  IF (OLD.nome_time_anunciante IS NOT NULL AND NOT (OLD.nome_time_anunciante <=> NEW.nome_time_anunciante))
+     OR (OLD.nome_time_adversario IS NOT NULL AND NOT (OLD.nome_time_adversario <=> NEW.nome_time_adversario))
+     OR (OLD.nome_time_anunciante IS NOT NULL AND (NOT (OLD.sigla_time_anunciante <=> NEW.sigla_time_anunciante)
+                                                OR NOT (OLD.url_escudo_anunciante <=> NEW.url_escudo_anunciante)))
+     OR (OLD.nome_time_adversario IS NOT NULL AND (NOT (OLD.sigla_time_adversario <=> NEW.sigla_time_adversario)
+                                                OR NOT (OLD.url_escudo_adversario <=> NEW.url_escudo_adversario))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O histórico da partida não pode ser alterado.';
   END IF;
   IF OLD.status = 'cancelada' AND (
        NOT (OLD.gols_anunciante <=> NEW.gols_anunciante) OR NOT (OLD.gols_adversario <=> NEW.gols_adversario)) THEN
@@ -296,6 +310,13 @@ BEGIN
          AND ((p.id_time_anunciante = NEW.id_time_avaliador AND p.id_time_adversario = NEW.id_time_avaliado)
            OR (p.id_time_adversario = NEW.id_time_avaliador AND p.id_time_anunciante = NEW.id_time_avaliado))) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A avaliação exige uma partida realizada entre os dois times.';
+  END IF;
+  IF NEW.nota IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A avaliação exige uma nota de 1 a 5.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM times t
+                  WHERE t.id_time = NEW.id_time_avaliador AND t.id_capitao = NEW.id_usuario_avaliador) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Somente o capitão do time avaliador pode avaliar.';
   END IF;
 END$$
 
@@ -931,37 +952,86 @@ END$$
 -- Rotina agendada: partidas confirmadas cujo início passou há p_horas viram
 -- realizadas; os dois capitães recebem o convite para avaliar.
 -- Retorna a quantidade de partidas atualizadas.
-CREATE PROCEDURE proc_marcar_partidas_realizadas(IN p_horas_apos_inicio SMALLINT UNSIGNED)
+CREATE PROCEDURE proc_concluir_partida(
+  IN p_id_partida CHAR(36) CHARACTER SET ascii COLLATE ascii_bin,
+  IN p_agora DATETIME(3),
+  IN p_minutos_sem_duracao INT UNSIGNED,
+  OUT p_concluida TINYINT)
 BEGIN
-  DECLARE v_agora DATETIME(3) DEFAULT UTC_TIMESTAMP(3);
+  DECLARE v_agora DATETIME(3) DEFAULT COALESCE(p_agora, UTC_TIMESTAMP(3));
+  DECLARE v_status VARCHAR(20);
+  DECLARE v_fim DATETIME(3);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
+  SET p_concluida = 0;
   START TRANSACTION;
-  CREATE TEMPORARY TABLE IF NOT EXISTS tmp_partidas_realizadas (
+  -- Bloqueia só a partida (não o anúncio): cancelamento simultâneo espera aqui.
+  SELECT p.status,
+         p.data_hora_inicio + INTERVAL COALESCE(p.duracao_minutos, a.duracao_minutos, p_minutos_sem_duracao) MINUTE
+    INTO v_status, v_fim
+    FROM partidas p
+    JOIN anuncios_partidas a ON a.id_anuncio = p.id_anuncio
+   WHERE p.id_partida = p_id_partida
+     FOR UPDATE OF p;
+
+  IF v_status = 'confirmada' AND v_fim IS NOT NULL AND v_fim <= v_agora THEN
+    UPDATE partidas p
+      JOIN times ta ON ta.id_time = p.id_time_anunciante
+      JOIN times tv ON tv.id_time = p.id_time_adversario
+       SET p.status = 'realizada', p.data_realizacao = v_agora,
+           p.nome_time_anunciante = ta.nome, p.sigla_time_anunciante = ta.sigla,
+           p.url_escudo_anunciante = ta.url_escudo,
+           p.nome_time_adversario = tv.nome, p.sigla_time_adversario = tv.sigla,
+           p.url_escudo_adversario = tv.url_escudo
+     WHERE p.id_partida = p_id_partida;
+
+    -- Um aviso por capitão, com o nome do adversário dele.
+    INSERT INTO notificacoes (id_notificacao, id_usuario_destinatario, tipo, titulo, mensagem,
+                              id_partida, chave_evento, data_criacao)
+    SELECT UUID(), eu.id_capitao, 'avaliacao_pendente', 'Partida concluída!',
+           CONCAT('A partida contra o time ', outro.nome,
+                  ' foi concluída. Avalie a equipe adversária e compartilhe sua experiência.'),
+           p.id_partida, CONCAT('partida_concluida:', p.id_partida), UTC_TIMESTAMP(3)
+      FROM partidas p
+      JOIN times eu ON eu.id_time IN (p.id_time_anunciante, p.id_time_adversario)
+      JOIN times outro ON outro.id_time IN (p.id_time_anunciante, p.id_time_adversario)
+                      AND outro.id_time <> eu.id_time
+     WHERE p.id_partida = p_id_partida;
+    SET p_concluida = 1;
+  END IF;
+  COMMIT;
+END$$
+
+CREATE PROCEDURE proc_marcar_partidas_realizadas(IN p_horas_sem_duracao SMALLINT UNSIGNED)
+BEGIN
+  DECLARE v_minutos INT UNSIGNED DEFAULT COALESCE(p_horas_sem_duracao, 3) * 60;
+  DECLARE v_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin;
+  DECLARE v_concluida TINYINT;
+  DECLARE v_total INT DEFAULT 0;
+
+  CREATE TEMPORARY TABLE IF NOT EXISTS tmp_partidas_vencidas (
     id_partida CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY
   ) ENGINE = InnoDB;
-  DELETE FROM tmp_partidas_realizadas;
+  DELETE FROM tmp_partidas_vencidas;
+  INSERT INTO tmp_partidas_vencidas (id_partida)
+  SELECT p.id_partida
+    FROM partidas p
+    JOIN anuncios_partidas a ON a.id_anuncio = p.id_anuncio
+   WHERE p.status = 'confirmada'
+     AND p.data_hora_inicio + INTERVAL COALESCE(p.duracao_minutos, a.duracao_minutos, v_minutos) MINUTE
+         <= UTC_TIMESTAMP(3);
 
-  INSERT INTO tmp_partidas_realizadas (id_partida)
-  SELECT id_partida FROM partidas
-   WHERE status = 'confirmada'
-     AND data_hora_inicio <= v_agora - INTERVAL COALESCE(p_horas_apos_inicio, 3) HOUR
-   FOR UPDATE;
+  -- Uma transação por partida (proc_concluir_partida confere tudo de novo).
+  SET v_id = (SELECT MIN(id_partida) FROM tmp_partidas_vencidas);
+  WHILE v_id IS NOT NULL DO
+    CALL proc_concluir_partida(v_id, UTC_TIMESTAMP(3), v_minutos, v_concluida);
+    SET v_total = v_total + v_concluida;
+    DELETE FROM tmp_partidas_vencidas WHERE id_partida = v_id;
+    SET v_id = (SELECT MIN(id_partida) FROM tmp_partidas_vencidas);
+  END WHILE;
 
-  UPDATE partidas p JOIN tmp_partidas_realizadas x ON x.id_partida = p.id_partida
-     SET p.status = 'realizada', p.data_realizacao = v_agora;
-
-  INSERT INTO notificacoes (id_notificacao, id_usuario_destinatario, tipo, titulo, mensagem,
-                            id_partida, data_criacao)
-  SELECT UUID(), t.id_capitao, 'avaliacao_pendente', 'Como foi o jogo?',
-         'Avalie o adversário e ajude a comunidade a encontrar bons jogos.', p.id_partida, v_agora
-    FROM tmp_partidas_realizadas x
-    JOIN partidas p ON p.id_partida = x.id_partida
-    JOIN times t ON t.id_time IN (p.id_time_anunciante, p.id_time_adversario);
-
-  SELECT COUNT(*) AS partidas_realizadas FROM tmp_partidas_realizadas;
-  DROP TEMPORARY TABLE tmp_partidas_realizadas;
-  COMMIT;
+  DROP TEMPORARY TABLE tmp_partidas_vencidas;
+  SELECT v_total AS partidas_realizadas;
 END$$
 
 DELIMITER ;

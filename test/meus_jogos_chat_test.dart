@@ -68,10 +68,12 @@ void main() {
 
       await _abrirMeusJogos(tester);
       expect(find.text('Toda partida tem uma história.'), findsOneWidget);
-      // Só os dois filtros; as abas antigas saíram.
-      expect(find.byType(ChipFiltro), findsNWidgets(2));
+      // Três filtros (o Histórico guarda as partidas concluídas); as abas
+      // antigas saíram.
+      expect(find.byType(ChipFiltro), findsNWidgets(3));
       expect(find.widgetWithText(ChipFiltro, 'Meus Anúncios'), findsOneWidget);
       expect(find.widgetWithText(ChipFiltro, 'Meus Desafios'), findsOneWidget);
+      expect(find.widgetWithText(ChipFiltro, 'Histórico'), findsOneWidget);
       for (final antigo in ['Todos', 'Em análise', 'Realizado', 'Cancelado']) {
         expect(
           find.widgetWithText(ChipFiltro, antigo),
@@ -103,15 +105,15 @@ void main() {
             .selecionado,
         isTrue,
       );
-      // a-uniao (ativo, sem adversário), a-uniao-antigo (encerrado, com a
-      // partida confirmada) e a partida já realizada de um anúncio do União.
-      // Os encerrados continuam na lista (histórico), com o status real.
+      // a-uniao (ativo, sem adversário) e a-uniao-antigo (encerrado, com a
+      // partida confirmada). A partida concluída de um anúncio do União foi
+      // para o Histórico e não aparece mais aqui.
       expect(find.text('Ver anúncio'), findsNWidgets(2));
       expect(find.text('Disponível'), findsOneWidget);
       expect(find.text('Ver partida'), findsOneWidget);
       expect(find.text('Partida confirmada'), findsOneWidget);
-      expect(find.text('Avaliar'), findsOneWidget);
-      expect(find.text('Realizado'), findsOneWidget);
+      expect(find.text('Avaliar'), findsNothing);
+      expect(find.text('Concluído'), findsNothing);
       // Contadores de desafios em cada anúncio.
       expect(find.text('Recebidos'), findsNWidgets(2));
       expect(find.text('Pendentes'), findsNWidgets(2));
@@ -137,14 +139,14 @@ void main() {
       await _abrirApp(tester);
       await _abrirMeusJogos(tester);
       await _filtro(tester, 'Meus Desafios');
-      // s-real: pedido do União ao Real Amigos (aguardando) e a partida
-      // realizada no anúncio do Atlético. s-vila foi recebida e s-real-antiga
-      // partiu do Real: nenhuma das duas é desafio do União.
+      // s-real: pedido do União ao Real Amigos (aguardando). A partida
+      // concluída no anúncio do Atlético foi para o Histórico. s-vila foi
+      // recebida e s-real-antiga partiu do Real: nenhuma é desafio do União.
       expect(find.text('Ver solicitação'), findsOneWidget);
       expect(find.text('Aguardando aceite'), findsOneWidget);
       expect(find.textContaining('Real Amigos FC'), findsOneWidget);
-      expect(find.textContaining('Atlético da Zona Sul'), findsOneWidget);
-      expect(find.text('Ver partida'), findsOneWidget);
+      expect(find.textContaining('Atlético da Zona Sul'), findsNothing);
+      expect(find.text('Ver partida'), findsNothing);
       expect(find.text('Ver anúncio'), findsNothing);
       expect(find.text('Confirmado'), findsNothing);
       expect(find.textContaining('Vila Nova Futsal'), findsNothing);

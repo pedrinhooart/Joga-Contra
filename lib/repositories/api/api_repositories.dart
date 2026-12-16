@@ -245,6 +245,11 @@ class ApiPartidaRepository implements PartidaRepository {
   Future<Partida> obter(String id) async =>
       Partida.fromJson(await _api.get('/partidas/$id') as _Json);
   @override
+  Future<List<Partida>> historico() async => _lista(
+    await _api.get('/partidas/historico?limite=100'),
+    Partida.fromJson,
+  );
+  @override
   Future<CancelamentoPartida> cancelar(
     String id, {
     String? motivo,

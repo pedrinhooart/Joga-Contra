@@ -1041,17 +1041,42 @@ class _Balao extends StatelessWidget {
 }
 
 /// Item da tela "Meus jogos": a data ordena a lista; o cartão já vem pronto.
+/// Quantas partidas concluídas ainda esperam a avaliação do meu time.
+class _ResumoAvaliacoes extends StatelessWidget {
+  const _ResumoAvaliacoes({required this.pendentes});
+  final int pendentes;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 12, 2, 12),
+    child: Text(
+      switch (pendentes) {
+        0 => 'Todas as partidas concluídas já foram avaliadas.',
+        1 => '1 partida espera a sua avaliação.',
+        _ => '$pendentes partidas esperam a sua avaliação.',
+      },
+      style: TextStyle(
+        fontSize: 12,
+        color: pendentes == 0 ? AppColors.muted : AppColors.green,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
+}
+
 class _ItemJogo {
   const _ItemJogo(this.data, this.cartao);
   final DateTime data;
   final Widget cartao;
 }
 
-/// "Meus Jogos": dois filtros, cada um buscado na API.
+/// "Meus Jogos": três filtros, cada um buscado na API.
 /// - Meus Anúncios: anúncios do meu time (`/anuncios/meus`, inclusive os
 ///   encerrados e expirados), com a partida ativa de cada um.
 /// - Meus Desafios: anúncios de outros times que eu desafiei
 ///   (`/solicitacoes/minhas?papel=solicitante`).
+/// - Histórico: partidas concluídas (`/partidas/historico`), com a avaliação
+///   pendente ou feita. Uma partida concluída sai dos dois primeiros filtros.
 /// Partidas sem anúncio ou solicitação na lista (histórico antigo, anúncio
 /// excluído) continuam aparecendo.
 class GamesScreen extends StatelessWidget {
@@ -1076,10 +1101,10 @@ class GamesScreen extends StatelessWidget {
 
   static const meusAnuncios = 'Meus Anúncios';
   static const meusDesafios = 'Meus Desafios';
-  static const tabs = [meusAnuncios, meusDesafios];
+  static const historico = 'Histórico';
+  static const tabs = [meusAnuncios, meusDesafios, historico];
 
-  bool _avaliar(Partida p) =>
-      p.status == StatusPartida.realizada && !p.avaliadaPeloMeuTime;
+  bool _avaliar(Partida p) => p.avaliacaoPendente;
 
   _ItemJogo _daPartida(Partida p, String idMeuTime) => _ItemJogo(
     p.dataHoraInicio,
@@ -1096,24 +1121,31 @@ class GamesScreen extends StatelessWidget {
     String idMeuTime,
   ) async {
     final anuncios = await repos.anuncios.listarDoMeuTime();
-    final partidas = (await repos.partidas.listarDoMeuTime())
+    final todas = (await repos.partidas.listarDoMeuTime())
         .where((p) => p.timeAnunciante.id == idMeuTime)
         .toList();
+    // Concluídas ficam no Histórico.
+    final concluidas = {
+      for (final p in todas)
+        if (p.concluida) p.id,
+    };
+    final partidas = todas.where((p) => !p.concluida).toList();
     final porId = {for (final p in partidas) p.id: p};
     final comAnuncio = {for (final a in anuncios) a.id};
     final itens = <_ItemJogo>[
       for (final a in anuncios)
-        _ItemJogo(a.dataHoraInicio, () {
-          final partida = porId[a.idPartidaAtiva];
-          return CartaoMeuAnuncio(
-            anuncio: a,
-            partida: partida,
-            idMeuTime: idMeuTime,
-            onAbrir: () => onAbrirAnuncio(a),
-            onPartida: partida == null ? null : () => onPartida(partida),
-            onAvaliar: partida == null ? null : () => onAvaliar(partida),
-          );
-        }()),
+        if (!concluidas.contains(a.idPartidaAtiva))
+          _ItemJogo(a.dataHoraInicio, () {
+            final partida = porId[a.idPartidaAtiva];
+            return CartaoMeuAnuncio(
+              anuncio: a,
+              partida: partida,
+              idMeuTime: idMeuTime,
+              onAbrir: () => onAbrirAnuncio(a),
+              onPartida: partida == null ? null : () => onPartida(partida),
+              onAvaliar: partida == null ? null : () => onAvaliar(partida),
+            );
+          }()),
       // Anúncio excluído (ou anterior ao vínculo): a partida segue no histórico.
       for (final p in partidas)
         if (p.idAnuncio == null || !comAnuncio.contains(p.idAnuncio))
@@ -1129,12 +1161,19 @@ class GamesScreen extends StatelessWidget {
     final desafios = await repos.solicitacoes.listarDoMeuTime(
       papel: PapelSolicitacao.solicitante,
     );
-    final partidas = (await repos.partidas.listarDoMeuTime())
+    final todas = (await repos.partidas.listarDoMeuTime())
         .where((p) => p.timeAdversario.id == idMeuTime)
         .toList();
+    // Concluídas ficam no Histórico (o desafio também sai daqui).
+    final concluidas = {
+      for (final p in todas)
+        if (p.concluida) p.idSolicitacao,
+    };
+    final partidas = todas.where((p) => !p.concluida).toList();
     // Um item por anúncio: vale a solicitação mais recente do meu time.
     final porAnuncio = <String, SolicitacaoConfronto>{};
     for (final s in desafios) {
+      if (concluidas.contains(s.id)) continue;
       final atual = porAnuncio[s.anuncio.id];
       if (atual == null || s.dataSolicitacao.isAfter(atual.dataSolicitacao)) {
         porAnuncio[s.anuncio.id] = s;
@@ -1171,19 +1210,38 @@ class GamesScreen extends StatelessWidget {
     return itens;
   }
 
+  Future<List<_ItemJogo>> _historico(
+    Repositorios repos,
+    String idMeuTime,
+  ) async => [
+    for (final p in await repos.partidas.historico())
+      _ItemJogo(
+        p.dataHoraInicio,
+        CartaoHistorico(
+          partida: p,
+          idMeuTime: idMeuTime,
+          onVer: () => onPartida(p),
+          onAvaliar: () => onAvaliar(p),
+        ),
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final time = app.time!;
     final repos = app.repositorios;
     final desafios = tab == meusDesafios;
+    final noHistorico = tab == historico;
     return Carregador<List<_ItemJogo>>(
       // Trocar de filtro busca de novo na API.
       key: ValueKey(tab),
       carregar: () async {
-        final itens = desafios
-            ? await _desafios(repos, time.id)
-            : await _anuncios(repos, time.id);
+        final itens = switch (tab) {
+          historico => await _historico(repos, time.id),
+          meusDesafios => await _desafios(repos, time.id),
+          _ => await _anuncios(repos, time.id),
+        };
         return itens..sort((a, b) => b.data.compareTo(a.data));
       },
       builder: (context, items, _) {
@@ -1204,7 +1262,17 @@ class GamesScreen extends StatelessWidget {
                   ChipFiltro(x, selecionado: tab == x, onTap: () => onTab(x)),
               ],
             ),
-            if (!desafios && items.isNotEmpty)
+            if (noHistorico && items.isNotEmpty)
+              _ResumoAvaliacoes(
+                pendentes: items
+                    .where(
+                      (i) => (i.cartao as CartaoHistorico)
+                          .partida
+                          .avaliacaoPendente,
+                    )
+                    .length,
+              )
+            else if (!desafios && items.isNotEmpty)
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
@@ -1215,7 +1283,13 @@ class GamesScreen extends StatelessWidget {
               )
             else
               const SizedBox(height: 12),
-            if (items.isEmpty)
+            if (items.isEmpty && noHistorico)
+              const EmptyState(
+                title: 'Nenhuma partida concluída ainda.',
+                message:
+                    'Depois do horário de término, o jogo aparece aqui e você pode avaliar o adversário.',
+              )
+            else if (items.isEmpty)
               desafios
                   ? EmptyState(
                       title: 'Nenhum desafio enviado ainda.',

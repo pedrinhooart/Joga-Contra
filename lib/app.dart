@@ -417,6 +417,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       idPartida: idPartida!,
       onChat: openChat,
       onCancel: _cancelarPartida,
+      onAvaliar: _abrirAvaliacao,
     ),
     'games' => GamesScreen(
       tab: gameTab,
@@ -427,10 +428,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onAbrirAnuncio: (a) => openMeuAnuncio(a.id),
       onChat: (s) => openChat(s.id),
       onPartida: (p) => openPartida(p.id),
-      onAvaliar: (p) => setState(() {
-        partidaAvaliada = p;
-        page = 'review';
-      }),
+      onAvaliar: _abrirAvaliacao,
     ),
     'ads' => AdsScreen(
       onCreate: () => go('create'),
@@ -637,18 +635,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     notify('Anúncio salvo! Os times da sua região já podem encontrá-lo.');
   }
 
+  void _abrirAvaliacao(Partida p) => setState(() {
+    partidaAvaliada = p;
+    page = 'review';
+  });
+
   Future<void> _avaliar(NovaAvaliacao avaliacao) async {
     final ok = await _executar(() async {
       await app.repositorios.partidas.avaliar(avaliacao);
       return true;
     });
     if (ok != true || !mounted) return;
+    // Volta ao histórico (já com a partida avaliada) e confirma o envio.
+    setState(() => gameTab = GamesScreen.historico);
+    go('games');
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Valeu pelo feedback!'),
+        title: const Text('Avaliação enviada!'),
         content: const Text(
-          'Sua avaliação ajuda todo mundo a encontrar bons adversários.',
+          'Valeu pelo feedback! Sua avaliação ajuda todo mundo a encontrar bons adversários.',
         ),
         actions: [
           FilledButton(
@@ -658,7 +664,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (mounted) go('games');
   }
 
   void _abrirNotificacao(Notificacao n) {
@@ -685,6 +690,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               TipoNotificacao.lembretePartida
           when n.idPartida != null:
         openPartida(n.idPartida!);
+      // Partida concluída: abre o jogo, com o botão "Avaliar equipe".
+      case TipoNotificacao.avaliacaoPendente when n.idPartida != null:
+        openPartida(n.idPartida!);
+      case TipoNotificacao.avaliacaoPendente:
+        setState(() => gameTab = GamesScreen.historico);
+        go('games');
       // Solicitação recusada ou encerrada: Meus Desafios mostra o motivo.
       case TipoNotificacao.solicitacaoRecusada ||
           TipoNotificacao.solicitacaoEncerrada:

@@ -3,7 +3,9 @@ import 'time.dart';
 
 enum StatusPartida {
   confirmada('confirmada', 'Confirmado'),
-  realizada('realizada', 'Realizado'),
+
+  /// Encerrada automaticamente em início + duração.
+  realizada('realizada', 'Concluído'),
   cancelada('cancelada', 'Cancelado');
 
   const StatusPartida(this.codigo, this.rotulo);
@@ -32,7 +34,14 @@ class Partida {
     this.golsAnunciante,
     this.golsAdversario,
     this.avaliadaPeloMeuTime = false,
-  });
+    this.duracaoMinutos,
+    this.dataHoraFim,
+    this.dataRealizacao,
+    bool? avaliacaoPendente,
+    this.minhaAvaliacao,
+  }) : avaliacaoPendente =
+           avaliacaoPendente ??
+           (status == StatusPartida.realizada && !avaliadaPeloMeuTime);
 
   final String id;
   final String? idAnuncio;
@@ -49,6 +58,21 @@ class Partida {
   final int? golsAnunciante, golsAdversario;
   final bool avaliadaPeloMeuTime;
 
+  /// Duração combinada; nula nas partidas antigas, sem duração cadastrada.
+  final int? duracaoMinutos;
+
+  /// Fim previsto (início + duração), no horário local da partida.
+  final DateTime? dataHoraFim;
+
+  /// Quando a partida foi concluída (encerramento automático).
+  final DateTime? dataRealizacao;
+
+  /// Concluída e ainda sem a avaliação do meu time.
+  final bool avaliacaoPendente;
+  final MinhaAvaliacao? minhaAvaliacao;
+
+  bool get concluida => status == StatusPartida.realizada;
+
   ResumoTime adversarioDe(String idMeuTime) =>
       timeAnunciante.id == idMeuTime ? timeAdversario : timeAnunciante;
 
@@ -59,6 +83,37 @@ class Partida {
     return meu
         ? '$golsAnunciante × $golsAdversario'
         : '$golsAdversario × $golsAnunciante';
+  }
+
+  Partida copyWith({
+    StatusPartida? status,
+    bool? avaliadaPeloMeuTime,
+    DateTime? dataRealizacao,
+    MinhaAvaliacao? minhaAvaliacao,
+  }) {
+    final novoStatus = status ?? this.status;
+    final avaliada = avaliadaPeloMeuTime ?? this.avaliadaPeloMeuTime;
+    return Partida(
+      id: id,
+      idAnuncio: idAnuncio,
+      idSolicitacao: idSolicitacao,
+      timeAnunciante: timeAnunciante,
+      timeAdversario: timeAdversario,
+      modalidade: modalidade,
+      dataHoraInicio: dataHoraInicio,
+      nomeLocal: nomeLocal,
+      endereco: endereco,
+      cidade: cidade,
+      siglaEstado: siglaEstado,
+      status: novoStatus,
+      golsAnunciante: golsAnunciante,
+      golsAdversario: golsAdversario,
+      avaliadaPeloMeuTime: avaliada,
+      duracaoMinutos: duracaoMinutos,
+      dataHoraFim: dataHoraFim,
+      dataRealizacao: dataRealizacao ?? this.dataRealizacao,
+      minhaAvaliacao: minhaAvaliacao ?? this.minhaAvaliacao,
+    );
   }
 
   factory Partida.fromJson(Map<String, dynamic> json) => Partida(
@@ -83,6 +138,38 @@ class Partida {
     golsAnunciante: (json['golsAnunciante'] as num?)?.toInt(),
     golsAdversario: (json['golsAdversario'] as num?)?.toInt(),
     avaliadaPeloMeuTime: json['avaliadaPeloMeuTime'] as bool? ?? false,
+    duracaoMinutos: (json['duracaoMinutos'] as num?)?.toInt(),
+    dataHoraFim: switch ((
+      json['dataHoraFimLocal'],
+      json['dataHoraFimPrevista'],
+    )) {
+      (final String local, _) when local.isNotEmpty => DateTime.parse(local),
+      (_, final String utc) => DateTime.parse(utc).toLocal(),
+      _ => null,
+    },
+    dataRealizacao: switch (json['dataRealizacao']) {
+      final String d => DateTime.parse(d).toLocal(),
+      _ => null,
+    },
+    avaliacaoPendente: json['avaliacaoPendente'] as bool?,
+    minhaAvaliacao: switch (json['minhaAvaliacao']) {
+      final Map<String, dynamic> m => MinhaAvaliacao.fromJson(m),
+      _ => null,
+    },
+  );
+}
+
+/// A avaliação que o meu time deu ao adversário nesta partida.
+class MinhaAvaliacao {
+  const MinhaAvaliacao({this.nota, this.comentario});
+
+  /// 1 a 5 (nas avaliações antigas, média dos critérios; pode ser decimal).
+  final double? nota;
+  final String? comentario;
+
+  factory MinhaAvaliacao.fromJson(Map<String, dynamic> json) => MinhaAvaliacao(
+    nota: numeroOuNulo(json['nota']),
+    comentario: json['comentario'] as String?,
   );
 }
 
@@ -99,25 +186,34 @@ class CancelamentoPartida {
   final bool anuncioReaberto;
 }
 
-/// Avaliação enviada após uma partida realizada.
+/// Avaliação da equipe adversária, enviada após a partida concluída.
 class NovaAvaliacao {
   const NovaAvaliacao({
     required this.idPartida,
-    required this.notas,
+    required this.nota,
     this.comentario,
   });
   final String idPartida;
 
-  /// id do critério -> nota de 1 a 5.
-  final Map<int, int> notas;
+  /// 1 a 5 estrelas.
+  final int nota;
   final String? comentario;
 
-  Map<String, dynamic> toJson() => {
-    'notas': [
-      for (final e in notas.entries) {'idCriterio': e.key, 'nota': e.value},
-    ],
-    'comentario': comentario,
-  };
+  /// Limite do comentário (o mesmo da API).
+  static const limiteComentario = 500;
+
+  /// O que cada nota significa, de 1 a 5 estrelas.
+  static const escala = [
+    'Experiência muito ruim',
+    'Experiência ruim',
+    'Experiência regular',
+    'Boa experiência',
+    'Excelente experiência',
+  ];
+
+  static String descricao(int nota) => escala[nota.clamp(1, 5) - 1];
+
+  Map<String, dynamic> toJson() => {'nota': nota, 'comentario': comentario};
 }
 
 /// Avaliação recebida por um time (exibida no perfil).
@@ -135,7 +231,7 @@ class AvaliacaoRecebida {
 
   factory AvaliacaoRecebida.fromJson(Map<String, dynamic> json) =>
       AvaliacaoRecebida(
-        notaMedia: numeroOuNulo(json['notaMedia']) ?? 0,
+        notaMedia: numeroOuNulo(json['nota'] ?? json['notaMedia']) ?? 0,
         comentario: json['comentario'] as String?,
         timeAvaliador: ResumoTime.fromJson(
           json['timeAvaliador'] as Map<String, dynamic>,

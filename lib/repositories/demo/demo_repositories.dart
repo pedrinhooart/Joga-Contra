@@ -493,6 +493,9 @@ class DemoBanco {
         timeAdversario: real,
         modalidade: _society,
         dataHoraInicio: agora.subtract(const Duration(days: 7)),
+        duracaoMinutos: 60,
+        dataHoraFim: agora.subtract(const Duration(days: 7, minutes: -60)),
+        dataRealizacao: agora.subtract(const Duration(days: 7, minutes: -60)),
         nomeLocal: 'Campo do Ibirapuera',
         cidade: 'São Paulo',
         siglaEstado: 'SP',
@@ -507,6 +510,9 @@ class DemoBanco {
         timeAdversario: meuTime.resumo,
         modalidade: _society,
         dataHoraInicio: agora.subtract(const Duration(days: 14)),
+        duracaoMinutos: 90,
+        dataHoraFim: agora.subtract(const Duration(days: 14, minutes: -90)),
+        dataRealizacao: agora.subtract(const Duration(days: 14, minutes: -90)),
         nomeLocal: 'Campo Santo Amaro',
         cidade: 'São Paulo',
         siglaEstado: 'SP',
@@ -514,6 +520,10 @@ class DemoBanco {
         golsAnunciante: 1,
         golsAdversario: 1,
         avaliadaPeloMeuTime: true,
+        minhaAvaliacao: const MinhaAvaliacao(
+          nota: 4,
+          comentario: 'Jogo disputado e limpo.',
+        ),
       ),
     ]);
 
@@ -1134,6 +1144,11 @@ class _DemoPartidas implements PartidaRepository {
   Future<Partida> obter(String id) async => db.partidas[_indice(id)];
 
   @override
+  Future<List<Partida>> historico() async => (await listarDoMeuTime())
+      .where((p) => p.status == StatusPartida.realizada)
+      .toList();
+
+  @override
   Future<CancelamentoPartida> cancelar(
     String id, {
     String? motivo,
@@ -1183,22 +1198,25 @@ class _DemoPartidas implements PartidaRepository {
   Future<void> avaliar(NovaAvaliacao a) async {
     final i = _indice(a.idPartida);
     final p = db.partidas[i];
-    db.partidas[i] = Partida(
-      id: p.id,
-      idAnuncio: p.idAnuncio,
-      idSolicitacao: p.idSolicitacao,
-      timeAnunciante: p.timeAnunciante,
-      timeAdversario: p.timeAdversario,
-      modalidade: p.modalidade,
-      dataHoraInicio: p.dataHoraInicio,
-      nomeLocal: p.nomeLocal,
-      endereco: p.endereco,
-      cidade: p.cidade,
-      siglaEstado: p.siglaEstado,
-      status: p.status,
-      golsAnunciante: p.golsAnunciante,
-      golsAdversario: p.golsAdversario,
+    // Mesmas regras da API: só concluída, uma vez, nota de 1 a 5.
+    if (p.status == StatusPartida.cancelada) {
+      throw StateError('Partida cancelada não pode ser avaliada.');
+    }
+    if (p.status != StatusPartida.realizada) {
+      throw StateError('A avaliação abre quando a partida for concluída.');
+    }
+    if (p.avaliadaPeloMeuTime) {
+      throw StateError('Seu time já avaliou esta partida.');
+    }
+    if (a.nota < 1 || a.nota > 5) {
+      throw ArgumentError('Escolha de 1 a 5 estrelas.');
+    }
+    db.partidas[i] = p.copyWith(
       avaliadaPeloMeuTime: true,
+      minhaAvaliacao: MinhaAvaliacao(
+        nota: a.nota.toDouble(),
+        comentario: a.comentario,
+      ),
     );
   }
 

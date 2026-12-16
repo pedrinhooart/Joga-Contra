@@ -106,6 +106,10 @@ abstract interface class PartidaRepository {
   Future<Partida?> proximaDoMeuTime();
   Future<Partida> obter(String idPartida);
 
+  /// Partidas concluídas do meu time, mais recentes primeiro, com a situação
+  /// da avaliação de cada uma (pendente ou feita).
+  Future<List<Partida>> historico();
+
   /// Cancelada antes do início, a API reabre o anúncio para novos desafios.
   /// [reabrirAnuncio] = false só vale para o capitão do time anunciante.
   Future<CancelamentoPartida> cancelar(
@@ -113,6 +117,8 @@ abstract interface class PartidaRepository {
     String? motivo,
     bool reabrirAnuncio = true,
   });
+
+  /// Uma por time e partida concluída; a API recusa a segunda (409).
   Future<void> avaliar(NovaAvaliacao avaliacao);
   Future<List<AvaliacaoRecebida>> avaliacoesDoTime(String idTime);
 }

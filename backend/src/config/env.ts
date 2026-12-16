@@ -13,8 +13,17 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   HOST: z.string().default('0.0.0.0'),
   CORS_ORIGIN: z.string().default('*'),
-  /** Horas após o início para a partida ser marcada como realizada. */
+  /**
+   * Partidas SEM duração cadastrada (anúncios antigos): horas após o início
+   * para o encerramento automático. As demais encerram em início + duração.
+   */
   HORAS_PARTIDA_REALIZADA: z.coerce.number().int().min(0).default(3),
+  /**
+   * Encerramento automático das partidas (início + duração), verificado a cada
+   * minuto. 'false' desliga só esta rotina (ex.: subir uma API de teste sem
+   * tocar nas partidas existentes do banco).
+   */
+  ENCERRAMENTO_AUTOMATICO: vazioComoAusente(z.enum(['true', 'false']).default('true')),
   /** Registros criados até esta data nunca são alterados pelas rotinas. Vazio: sem proteção. */
   ROTINAS_PRESERVAR_ATE: z.coerce.date().optional(),
   /** Pasta das imagens enviadas (escudos). Relativa à pasta da API. */

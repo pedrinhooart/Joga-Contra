@@ -1,6 +1,7 @@
 import { fusoDaUf, horarioLocal } from './fuso.js';
 import { ApiError } from '../middlewares/error-handler.js';
 import { consultar, dataIso, marcadores, type Executor, type Linha } from './helpers.js';
+import { fimPrevisto } from './encerramento.js';
 import { colunasResumoTime, mapearAnuncio, mapearResumoTime, mapearTime } from './mapeadores.js';
 
 /** Mesmas colunas de vis_anuncios_disponiveis, sem o filtro de disponibilidade. */
@@ -187,30 +188,59 @@ export async function obterSolicitacao(db: Executor, idSolicitacao: string, idTi
   return solicitacao;
 }
 
+// O único parâmetro (time de quem consulta) vem antes dos parâmetros do WHERE.
 const SELECT_PARTIDA = `
   SELECT p.*, m.codigo AS codigo_modalidade, m.nome AS nome_modalidade, m.ordem AS ordem_modalidade,
+         COALESCE(p.duracao_minutos, an.duracao_minutos) AS duracao_efetiva,
          ${colunasResumoTime('anunciante', 'ta', 'ua')},
          ${colunasResumoTime('adversario', 'tv', 'uv')},
-         EXISTS (SELECT 1 FROM avaliacoes av
-                  WHERE av.id_partida = p.id_partida AND av.id_time_avaliador = ?) AS avaliada_pelo_meu_time
+         av.id_avaliacao AS id_minha_avaliacao, av.nota AS minha_nota, av.comentario AS meu_comentario,
+         av.data_criacao AS data_minha_avaliacao
     FROM partidas p
+    JOIN anuncios_partidas an ON an.id_anuncio = p.id_anuncio
     JOIN modalidades m ON m.id_modalidade = p.id_modalidade
     JOIN times ta ON ta.id_time = p.id_time_anunciante
     JOIN usuarios ua ON ua.id_usuario = ta.id_capitao
     JOIN times tv ON tv.id_time = p.id_time_adversario
-    JOIN usuarios uv ON uv.id_usuario = tv.id_capitao`;
+    JOIN usuarios uv ON uv.id_usuario = tv.id_capitao
+    LEFT JOIN vis_notas_avaliacoes av ON av.id_partida = p.id_partida AND av.id_time_avaliador = ?`;
 
-const mapearPartida = (r: Linha) => ({
+/** Nota com uma casa (as antigas são média de critérios). */
+const nota = (v: unknown) => (v == null ? null : Math.round(Number(v) * 10) / 10);
+
+/**
+ * Partida concluída: nome e escudo gravados no encerramento (o histórico não
+ * muda se o time for editado depois). Sem registro (concluídas antes da versão
+ * 19 e as demais): dados atuais do time.
+ */
+function timeDaPartida(r: Linha, lado: 'anunciante' | 'adversario') {
+  const atual = mapearResumoTime(r, lado);
+  const nome = r[`nome_time_${lado}`];
+  return nome ? { ...atual, nome, sigla: r[`sigla_time_${lado}`], urlEscudo: r[`url_escudo_${lado}`] } : atual;
+}
+
+const mapearPartida = (r: Linha) => {
+  const duracao = r.duracao_efetiva == null ? null : Number(r.duracao_efetiva);
+  const fim = duracao == null ? null : fimPrevisto(r.data_hora_inicio, duracao);
+  const avaliada = r.id_minha_avaliacao != null;
+  return {
   idPartida: r.id_partida,
   idAnuncio: r.id_anuncio,
   idSolicitacao: r.id_solicitacao,
-  timeAnunciante: mapearResumoTime(r, 'anunciante'),
-  timeAdversario: mapearResumoTime(r, 'adversario'),
+  timeAnunciante: timeDaPartida(r, 'anunciante'),
+  timeAdversario: timeDaPartida(r, 'adversario'),
   modalidade: { id: r.id_modalidade, codigo: r.codigo_modalidade, nome: r.nome_modalidade, ordem: r.ordem_modalidade },
   dataHoraInicio: dataIso(r.data_hora_inicio),
   // Horário local da partida (UF), igual para todos, em qualquer fuso de aparelho.
   dataHoraLocal: horarioLocal(r.data_hora_inicio, r.sigla_estado),
   fusoHorario: fusoDaUf(r.sigla_estado),
+  /** Duração combinada; null nas partidas antigas sem duração. */
+  duracaoMinutos: duracao,
+  /** Início + duração (o encerramento automático acontece a partir daqui). */
+  dataHoraFimPrevista: fim ? fim.toISOString() : null,
+  dataHoraFimLocal: fim ? horarioLocal(fim, r.sigla_estado) : null,
+  /** Momento em que a partida foi concluída. */
+  dataRealizacao: dataIso(r.data_realizacao),
   nomeLocal: r.nome_local,
   endereco: r.endereco,
   cidade: r.cidade,
@@ -218,8 +248,14 @@ const mapearPartida = (r: Linha) => ({
   status: r.status,
   golsAnunciante: r.gols_anunciante,
   golsAdversario: r.gols_adversario,
-  avaliadaPeloMeuTime: Boolean(r.avaliada_pelo_meu_time),
-});
+  avaliadaPeloMeuTime: avaliada,
+  /** Concluída e ainda sem a avaliação do meu time (pode avaliar a qualquer momento). */
+  avaliacaoPendente: r.status === 'realizada' && !avaliada,
+  minhaAvaliacao: avaliada
+    ? { nota: nota(r.minha_nota), comentario: r.meu_comentario, dataAvaliacao: dataIso(r.data_minha_avaliacao) }
+    : null,
+  };
+};
 
 const DO_TIME = '(p.id_time_anunciante = ? OR p.id_time_adversario = ?)';
 
@@ -242,6 +278,29 @@ export async function proximaPartida(db: Executor, idTime: string) {
     [idTime, idTime, idTime],
   );
   return linha ? mapearPartida(linha) : null;
+}
+
+/** Histórico: partidas concluídas do time, das mais recentes para as mais antigas. */
+export async function listarHistorico(db: Executor, idTime: string, limite: string) {
+  const linhas = await consultar(
+    db,
+    `${SELECT_PARTIDA} WHERE ${DO_TIME} AND p.status = 'realizada' ORDER BY p.data_hora_inicio DESC ${limite}`,
+    [idTime, idTime, idTime],
+  );
+  return linhas.map(mapearPartida);
+}
+
+/** Partidas concluídas que o meu time ainda não avaliou. */
+export async function listarAvaliacoesPendentes(db: Executor, idTime: string) {
+  const linhas = await consultar(
+    db,
+    `${SELECT_PARTIDA}
+      WHERE ${DO_TIME} AND p.status = 'realizada' AND av.id_avaliacao IS NULL
+      ORDER BY p.data_hora_inicio DESC
+      LIMIT 100`,
+    [idTime, idTime, idTime],
+  );
+  return linhas.map(mapearPartida);
 }
 
 /** Somente os dois times da partida têm acesso. */

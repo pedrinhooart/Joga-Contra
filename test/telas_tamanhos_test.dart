@@ -205,6 +205,29 @@ void main() {
         await aba('Meus Jogos');
         await tester.tap(find.text('Meus Desafios'));
         await conferir('10_meus_desafios');
+        // Histórico, avaliação e detalhe da partida concluída.
+        await tester.tap(find.text('Histórico'));
+        await conferir('10_historico');
+        await rolarAteFim();
+        await conferir('10_historico_fim');
+        await tester.ensureVisible(find.text('Avaliar equipe'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Avaliar equipe'));
+        await conferir('10_avaliar');
+        await tester.ensureVisible(find.byKey(const Key('estrela-5')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('estrela-5')));
+        await rolarAteFim();
+        await conferir('10_avaliar_fim');
+        await aba('Meus Jogos');
+        await tester.tap(find.text('Histórico'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Ver partida').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Ver partida').first);
+        await conferir('10_partida_concluida');
+        await rolarAteFim();
+        await conferir('10_partida_concluida_fim');
 
         // "Anunciar" saiu da barra: o formulário abre pelo Início.
         await aba('Início');

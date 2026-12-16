@@ -138,10 +138,27 @@ export const cancelamentoPartidaSchema = z.object({
    */
   reabrirAnuncio: z.boolean().default(true),
 });
-export const avaliacaoSchema = z.object({
-  notas: z
-    .array(z.object({ idCriterio: idReferencia, nota: z.number().int().min(1).max(5) }))
-    .min(1)
-    .max(20),
-  comentario: textoOpcional(1000),
-});
+/** Limite do comentário da avaliação (o app mostra o mesmo contador). */
+export const LIMITE_COMENTARIO_AVALIACAO = 500;
+export const avaliacaoSchema = z
+  .object({
+    /** Nota geral: 1 (muito ruim) a 5 (excelente) estrelas. */
+    nota: z.number().int().min(1).max(5).optional(),
+    /** Opcional: notas por critério (versões antigas do app). */
+    notas: z
+      .array(z.object({ idCriterio: idReferencia, nota: z.number().int().min(1).max(5) }))
+      .min(1)
+      .max(20)
+      .optional(),
+    // Sem caracteres de controle (mantém quebras de linha e acentos). Vazio ou só
+    // espaços vira "sem comentário": a nota continua válida.
+    comentario: textoOpcional(LIMITE_COMENTARIO_AVALIACAO).transform(
+      (v) => v?.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "").trim() || null,
+    ),
+    /** Opcional: se vier, precisa ser o adversário (a API calcula e confere). */
+    idTimeAvaliado: id.optional(),
+  })
+  .refine((a) => a.nota !== undefined || a.notas !== undefined, {
+    message: 'Escolha de 1 a 5 estrelas.',
+    path: ['nota'],
+  });

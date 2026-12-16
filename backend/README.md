@@ -14,7 +14,7 @@ npm run dev
 
 Produção: `npm run build` e `npm start`. No emulador Android use `http://10.0.2.2:3000/api`; em aparelho físico, o IP da máquina em `API_BASE_URL`.
 
-O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `PORT`, `HOST`, `CORS_ORIGIN`, `HORAS_PARTIDA_REALIZADA`, `ROTINAS_PRESERVAR_ATE`, `ARQUIVOS_DIR` (pasta das imagens enviadas; padrão `arquivos`, fora do Git), `TRUST_PROXY` e as de e-mail da seção "Recuperação de senha". As imagens ficam no disco do servidor por trás da interface `Armazenamento` (`services/armazenamento.ts`); na AWS, troque pela implementação com S3 sem mudar as rotas. O banco guarda só o endereço. Em produção use o usuário de privilégio mínimo da seção 10 de `database_v2/README.md`, não `root`.
+O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `PORT`, `HOST`, `CORS_ORIGIN`, `HORAS_PARTIDA_REALIZADA` (duração das partidas antigas, sem duração gravada), `ENCERRAMENTO_AUTOMATICO` (padrão `true`; ver "Encerramento automático das partidas"), `ROTINAS_PRESERVAR_ATE`, `ARQUIVOS_DIR` (pasta das imagens enviadas; padrão `arquivos`, fora do Git), `TRUST_PROXY` e as de e-mail da seção "Recuperação de senha". As imagens ficam no disco do servidor por trás da interface `Armazenamento` (`services/armazenamento.ts`); na AWS, troque pela implementação com S3 sem mudar as rotas. O banco guarda só o endereço. Em produção use o usuário de privilégio mínimo da seção 10 de `database_v2/README.md`, não `root`.
 
 ## Convenções
 
@@ -39,7 +39,8 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 | POST `/auth/reset-password` (alias `/auth/redefinir-senha`) | público | `{ token, novaSenha, confirmacaoSenha }`. 200 troca a senha e derruba as sessões abertas; 400 `TOKEN_INVALIDO`/`VALIDATION_ERROR`; 410 `TOKEN_EXPIRADO`, `TOKEN_UTILIZADO` ou `TOKEN_SUBSTITUIDO` |
 | GET `/redefinir-senha` (fora de `/api`) | público | Página aberta pelo link do e-mail: abre o app com o token |
 | GET `/.well-known/assetlinks.json` (fora de `/api`) | público | Android App Links, só com `ANDROID_CERT_SHA256` configurada |
-| GET `/times/:id`, `/times/:id/avaliacoes` | JWT | Perfil público e avaliações. Contato só para o próprio capitão |
+| GET `/times/:id`, `/times/:id/avaliacoes` | JWT | Perfil público e avaliações recebidas (`nota` de 1 a 5, comentário e o time avaliador com o nome do histórico). Contato só para o próprio capitão |
+| GET `/times/:id/reputacao` | JWT | `{ idTime, mediaAvaliacao, totalAvaliacoes, distribuicao: { 1..5 } }`. Sem avaliações: `mediaAvaliacao: null` (o app mostra "Sem avaliações"). Não há ranking |
 | PATCH `/times/:id` | capitão | Edita o time (nome, descrição etc.). Descrição em branco remove a descrição |
 | PUT `/times/:id/escudo` | capitão | Foto do time: corpo binário `image/jpeg`, `image/png` ou `image/webp`, até 2 MB (formato conferido pelos bytes). Devolve o time com `urlEscudo` |
 | GET `/arquivos/...` | público | Imagens enviadas (endereço vem em `urlEscudo`) |
@@ -57,9 +58,12 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 | PATCH `/solicitacoes/:id/recusar` | anunciante | |
 | PATCH `/solicitacoes/:id/cancelar` | solicitante | |
 | GET, POST `/solicitacoes/:id/mensagens` | participante, após o aceite | Chat entre os capitães. Antes do aceite: 403 `CHAT_BLOQUEADO` (o gatilho do banco também recusa). Quem não participa: 404. GET marca as recebidas como visualizadas. Cada mensagem traz `status` (`enviada`, `entregue`, `visualizada`), `dataEntrega` e `dataLeitura`; o remetente nunca marca as próprias |
-| GET `/partidas/minhas`, `/partidas/proxima`, `/partidas/:id` | participante | |
+| GET `/partidas/minhas`, `/partidas/proxima`, `/partidas/:id` | participante | Cada partida traz `duracaoMinutos`, `dataHoraFimPrevista` (UTC), `dataHoraFimLocal`, `dataRealizacao`, `avaliadaPeloMeuTime`, `avaliacaoPendente` e `minhaAvaliacao` (`{ nota, comentario, dataAvaliacao }` ou `null`). Concluída: os nomes e escudos vêm do retrato gravado no encerramento |
+| GET `/partidas/historico?pagina=&limite=` | participante | Partidas concluídas (`realizada`, "Concluído") do meu time, da mais recente à mais antiga, com a situação da avaliação. Não exige avaliação |
+| GET `/partidas/avaliacoes/pendentes` | participante | Concluídas que o meu time ainda não avaliou |
+| GET `/partidas/:id/avaliacoes` | participante | As avaliações da partida (até duas), com `doMeuTime`. Quem não jogou: 404 |
 | PATCH `/partidas/:id/cancelar` | participante | Corpo: `motivo` (opcional) e `reabrirAnuncio` (padrão `true`; só vale para o capitão anunciante). Cancelada **antes do início**, o anúncio volta a `ativo` e aceita desafios novos, se não foi excluído nem tem outra partida ativa; nunca reabre anúncio vencido. A solicitação aceita continua `confirmada`, a partida fica `cancelada` e as solicitações encerradas não voltam. Resposta: `{ data: partida, meta: { anuncioReaberto } }` |
-| POST `/partidas/:id/avaliacoes` | participante | Só em partida realizada; todos os critérios ativos |
+| POST `/partidas/:id/avaliacoes` | capitão participante | Corpo: `nota` (inteiro de 1 a 5), `comentario` (opcional, até 500 caracteres, acentos preservados; em branco vira `null`) e `idTimeAvaliado` (opcional; se vier, tem de ser o adversário: 400). O time avaliado é sempre o adversário, calculado pela API. 201 com a avaliação criada. Partida cancelada ou ainda não concluída: 409; segunda avaliação do mesmo time, inclusive simultânea: 409 "Seu time já avaliou esta partida." (nada é sobrescrito); quem não jogou: 404. `notas` (critérios) ainda é aceito para versões antigas do app: a nota geral vira a média arredondada |
 | GET `/notificacoes?pagina=&limite=` | destinatário | Central: mais recentes primeiro (limite 1–100, padrão 50). `meta`: `pagina`, `limite`, `temMais`, `total`, `naoLidas`. Sempre do capitão do token |
 | GET `/notificacoes/nao-lidas` | destinatário | `{ naoLidas, total }` (contador do sino; `total` só cresce com notificação nova) |
 | PATCH `/notificacoes/:id/lida` | destinatário | 204; repetir não é erro. De outra conta ou inexistente: 404 |
@@ -67,7 +71,34 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 
 Confirmar, recusar, cancelar e excluir chamam os procedimentos `proc_*` do banco, que têm transação própria e bloqueiam o anúncio. Não os chame dentro de `emTransacao`.
 
-O servidor executa `proc_expirar_anuncios` e `proc_marcar_partidas_realizadas` ao iniciar e a cada hora (`services/rotinas.ts`). Com `ROTINAS_PRESERVAR_ATE` definida, a rotina que tocaria um registro criado até essa data não é executada e o log registra um aviso; como os procedimentos são globais, ela fica suspensa também para os registros novos.
+O servidor executa `proc_expirar_anuncios` ao iniciar e a cada hora (`services/rotinas.ts`). Com `ROTINAS_PRESERVAR_ATE` definida, a expiração que tocaria um anúncio criado até essa data não é executada e o log registra um aviso; como o procedimento é global, ela fica suspensa também para os anúncios novos.
+
+## Encerramento automático das partidas
+
+**Regra.** Fim previsto = início + duração da partida (`partidas.duracao_minutos`, copiada do anúncio na confirmação; se faltar, a do anúncio). Nada de duração fixa: 21:00 + 30 min termina às 21:30, 21:00 + 60 min às 22:00 e 23:30 + 90 min à 01:00 do dia seguinte. A conta é feita em UTC, por isso a virada do dia, do mês e do ano não muda nada, e o app mostra o horário local da UF do jogo (`dataHoraFimLocal`). Só as partidas antigas, gravadas antes da coluna, usam `HORAS_PARTIDA_REALIZADA` (padrão 3 h).
+
+**Processamento** (`services/encerramento.ts`). A cada minuto e ao iniciar, a API busca as partidas `confirmada` cujo fim já passou (até 500 por rodada, das mais antigas) e chama `proc_concluir_partida` para cada uma. Numa transação, o procedimento:
+
+1. bloqueia a partida com `FOR UPDATE`;
+2. confere de novo se ela continua `confirmada` e vencida;
+3. muda o status para `realizada` ("Concluído");
+4. grava em `data_realizacao` o horário efetivo do encerramento;
+5. guarda o retrato dos dois times (nome, sigla e escudo) para o histórico;
+6. cria a notificação "Partida concluída!" para os dois capitães.
+
+Garantias:
+
+- **Sem repetição.** Várias rodadas ou vários servidores ao mesmo tempo concluem a partida uma única vez e não duplicam o aviso (`chave_evento` `partida_concluida:<id>`).
+- **Canceladas nunca são concluídas** e não recebem aviso.
+- **Recuperação.** Como a busca é por "fim <= agora", partidas que venceram com a API fora do ar são concluídas na primeira rodada depois que ela volta.
+- **Impasse.** Um impasse no banco repete a chamada.
+- **Push fora da transação.** O push sai depois (`acordarFilaPush`), então uma falha do Firebase não impede o encerramento.
+
+**Registros preservados.** Partidas criadas até `ROTINAS_PRESERVAR_ATE` são ignoradas; as novas são concluídas normalmente.
+
+**Desligar.** `ENCERRAMENTO_AUTOMATICO=false` desliga o agendador (padrão `true`); o log informa o estado ao iniciar. Use essa opção para subir uma API de teste sem concluir partidas reais do banco.
+
+Os testes chamam `processarEncerramentos({ agora, apenasPartidas })` com relógio injetado.
 
 ## Notificações dos eventos
 
@@ -86,6 +117,7 @@ Toda notificação é criada pelo backend, na mesma transação do evento (rota 
 | Jogo cancelado (`proc_cancelar_partida`) | Outro capitão | Jogo cancelado (data, hora, motivo; para o anunciante, diz se o anúncio voltou a receber desafios) | Jogo |
 | | Quem cancelou (já lida) | Jogo cancelado | Jogo |
 | Mensagem no chat | Outro capitão | Nova mensagem ("Você recebeu uma nova mensagem do time X.", sem o texto) | Conversa |
+| Partida concluída (`proc_concluir_partida`, tipo `avaliacao_pendente`) | Os dois capitães | Partida concluída! ("A partida contra o time X foi concluída. Avalie a equipe adversária e compartilhe sua experiência.") | Partida concluída, com "Avaliar equipe" |
 
 "Já lida": registro no histórico de uma ação da própria pessoa, sem número no sino. Não há aviso à parte de "chat liberado": o "Desafio aceito!" já informa. A reabertura do anúncio não gera aviso para outros times (só o texto do cancelamento muda). Desistência (o desafiante cancela) e pausa de anúncio não geram aviso: a pausa é reversível e as solicitações continuam pendentes.
 
@@ -174,10 +206,25 @@ Redefinir a senha desativa todos os aparelhos da conta (as sessões caem; o app 
 ## Testes
 
 - `npm test`: unitários, sem banco.
-- `npm run test:integracao` com `TESTE_INTEGRACAO=1`: fluxo completo com MySQL real. **Grava dados fictícios (`teste.homologacao.*@example.com`) que permanecem no banco.** Na porta 3306 exige também `TESTE_BANCO_REAL_AUTORIZADO=1`. Rode com `HORAS_PARTIDA_REALIZADA=0`. No banco real, exige `ROTINAS_PRESERVAR_ATE`: se algum registro preservado seria afetado, o cenário de rotinas é ignorado. Inclui `tests/recuperacao-senha.integracao.test.ts`, que envia os e-mails de verdade pelo Nodemailer para um servidor SMTP local (`tests/smtp-local.ts`); nenhum e-mail sai da máquina.
+- `npm run test:integracao` com `TESTE_INTEGRACAO=1`: fluxo completo com MySQL real. **Grava dados fictícios (`teste.homologacao.*@example.com`) que permanecem no banco.** Na porta 3306 exige também `TESTE_BANCO_REAL_AUTORIZADO=1`. Rode com `HORAS_PARTIDA_REALIZADA=0`. No banco real, exige `ROTINAS_PRESERVAR_ATE`: se algum anúncio preservado seria afetado, o cenário de expiração é ignorado. Os cenários de encerramento só concluem as partidas criadas pelo próprio teste (`apenasPartidas`). Inclui `tests/recuperacao-senha.integracao.test.ts`, que envia os e-mails de verdade pelo Nodemailer para um servidor SMTP local (`tests/smtp-local.ts`); nenhum e-mail sai da máquina.
 - `npm run notificacao:teste -- teste.homologacao.xxx@example.com [chave]`: cria uma notificação de teste (tipo `aviso`) para uma **conta de teste** (recusa outras). Com a mesma chave, não cria de novo.
 - `tests/busca-anuncios.integracao.test.ts`: busca com dados em Cascavel/PR, Toledo/PR, Toledo/MG e São Paulo/SP: "Jogos perto de você" pela cidade do time (e após mudar a cidade), cada filtro sozinho e combinados, homônimos, normalização, indisponíveis fora e valores inválidos.
 - `tests/anuncio-ciclo.integracao.test.ts`: ciclo anúncio → desafio → partida: cancelamento antes do jogo reabre o anúncio e aceita desafio novo (A); jogo já iniciado não reabre (B); anunciante pede para não reabrir e o pedido do desafiante é ignorado (C); solicitações encerradas continuam fechadas (D); dois aceites simultâneos criam uma única partida e dois cancelamentos simultâneos cancelam uma vez (E); o banco recusa segunda partida ativa e reabertura indevida.
+- `tests/encerramento-avaliacoes.integracao.test.ts`: encerramento pela duração com relógio injetado e avaliação entre equipes. Cobre:
+  - fim calculado pela API e encerramento no horário;
+  - aviso aos dois capitães, com push e sem duplicar;
+  - histórico e pendentes;
+  - rodadas simultâneas e recuperação depois de a API ficar fora do ar;
+  - cancelada não concluída;
+  - preferência "jogos" desligada;
+  - avaliações independentes, com e sem comentário (acentos e emoji);
+  - entradas inválidas;
+  - quem não jogou;
+  - autoavaliação;
+  - duplicada, inclusive com 3 envios simultâneos;
+  - avaliação tardia pelo histórico com o nome antigo do time;
+  - reputação, inclusive "sem avaliações".
+- `tests/encerramento.test.ts` (unitário): cálculo do fim (21:00 + 30/60 min, 23:30 + 90 min, virada do mês e do ano, fusos de SP e AM, partidas antigas sem duração).
 - `tests/lembretes-preferencias.integracao.test.ts`: lembretes com relógio injetado (janelas, repetição, cancelada, fuso, servidor fora do ar, falha no push) e preferências.
 - `tests/chat-notificacoes.integracao.test.ts`: avisos de mensagem, envio repetido, presença na conversa, leitura e acesso.
 - `tests/push.integracao.test.ts`: dispositivos, fila de envio, falhas e tokens inválidos com um provedor de teste no lugar do Firebase (nada sai da máquina).

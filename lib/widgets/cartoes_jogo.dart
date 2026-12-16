@@ -537,3 +537,118 @@ class _CabecalhoTime extends StatelessWidget {
     ],
   );
 }
+
+/// Horário da partida: "21:00 às 22:00 (1h)", ou só o início nas antigas.
+String horarioDaPartidaTexto(Partida p) => [
+  if (p.dataHoraFim != null)
+    '${Formatos.hora(p.dataHoraInicio)} às ${Formatos.hora(p.dataHoraFim!)}'
+  else
+    Formatos.hora(p.dataHoraInicio),
+  if (p.duracaoMinutos != null) '(${Formatos.duracao(p.duracaoMinutos!)})',
+].join(' ');
+
+/// Selo da avaliação de uma partida concluída.
+TagPill seloDaAvaliacao(Partida p) {
+  if (p.avaliacaoPendente) {
+    return const TagPill('Avaliação pendente', orange: true);
+  }
+  final nota = p.minhaAvaliacao?.nota?.round();
+  return TagPill(nota == null ? 'Avaliada' : 'Avaliada · $nota ★', green: true);
+}
+
+/// Cartão do histórico: partida concluída (nome e escudo do dia do jogo), com
+/// a situação da avaliação do meu time.
+class CartaoHistorico extends StatelessWidget {
+  const CartaoHistorico({
+    super.key,
+    required this.partida,
+    required this.idMeuTime,
+    required this.onVer,
+    required this.onAvaliar,
+  });
+  final Partida partida;
+  final String idMeuTime;
+  final VoidCallback onVer, onAvaliar;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = partida;
+    final euAnunciei = p.timeAnunciante.id == idMeuTime;
+    final eu = euAnunciei ? p.timeAnunciante : p.timeAdversario;
+    final outro = euAnunciei ? p.timeAdversario : p.timeAnunciante;
+    Widget time(ResumoTime t) => Row(
+      children: [
+        Crest(imagem: t.urlEscudo, label: t.siglaExibicao, small: true),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            t.nome,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+          ),
+        ),
+      ],
+    );
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Quebra a linha com fontes grandes em vez de estourar.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              TagPill('Amistoso · ${p.modalidade.nome}', green: true),
+              TagPill(p.status.rotulo),
+            ],
+          ),
+          const SizedBox(height: 10),
+          time(eu),
+          const Padding(
+            padding: EdgeInsets.only(left: 12, top: 2, bottom: 2),
+            child: Text(
+              'vs',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: AppColors.muted,
+              ),
+            ),
+          ),
+          time(outro),
+          const Divider(height: 20),
+          LinhaInfo(
+            Icons.calendar_today_outlined,
+            Formatos.dataComAno(p.dataHoraInicio),
+            destaque: true,
+          ),
+          LinhaInfo(Icons.access_time, horarioDaPartidaTexto(p)),
+          LinhaInfo(
+            Icons.place_outlined,
+            '${p.nomeLocal} · ${p.cidade}, ${p.siglaEstado}',
+          ),
+          const SizedBox(height: 8),
+          seloDaAvaliacao(p),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionButton('Ver partida', outline: true, onPressed: onVer),
+                if (p.avaliacaoPendente)
+                  ActionButton(
+                    'Avaliar equipe',
+                    icon: Icons.star,
+                    onPressed: onAvaliar,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
