@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Notificações dos eventos reais (fase 2): API + procedimentos + MySQL. Grava
@@ -52,12 +53,12 @@ describe.runIf(ativo)('notificações dos eventos do Joga Contra', () => {
   });
 
   async function publicar(dono: Conta, data: string, hora = '21:00', nomeLocal = 'Arena Biase') {
-    const r = await api(dono).post('/anuncios').send({
+    const r = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idCategoriaEtaria: 4, idNivelTecnico: 2, idMandoCampo: 1, quantidadeJogadores: 7,
       dataHoraInicio: new Date(Date.now() + 7 * 86_400_000).toISOString(),
       dataHoraLocal: `${data}T${hora}`, duracaoMinutos: 90,
       cidade: 'São Paulo', siglaEstado: 'SP', bairro: 'Centro', nomeLocal,
-    });
+    }));
     expect(r.status).toBe(201);
     return r.body.data.idAnuncio as string;
   }

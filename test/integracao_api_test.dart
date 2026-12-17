@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter_test/flutter_test.dart';
+
+import 'apoio_local_google.dart';
 import 'package:joga_contra/core/uuid.dart';
 import 'package:joga_contra/core/formatters.dart';
 import 'package:joga_contra/models/anuncio_partida.dart';
@@ -60,10 +62,7 @@ Future<AnuncioPartida> _publicar(_Capitao c, {DateTime? quando}) async {
       quantidadeJogadores: 7,
       dataHoraInicio: quando ?? DateTime.now().add(const Duration(days: 5)),
       duracaoMinutos: 90,
-      cidade: 'São Paulo',
-      siglaEstado: 'SP',
-      bairro: 'Vila Mariana',
-      nomeLocal: 'Campo Flutter',
+      local: await localGoogleTeste(c.repos),
       valorAluguelPorTime: 80.5,
       descricao: 'Teste de integração',
     ),
@@ -162,42 +161,44 @@ void main() {
       expect(visto.descricao, texto);
     });
 
-    test('acentos e horário 21:00 chegam iguais a outro capitão', () async {
-      final dono = await _cadastrar('União Esportiva');
-      final desafiante = await _cadastrar('Taboão da Serra FC');
-      expect(dono.sessao.time.nome, 'União Esportiva');
-      const frase =
-          'Somos uma equipe de amigos apaixonados por futebol, união e competição saudável.';
-      await dono.repos.times.atualizar(
-        dono.idTime,
-        const AtualizacaoTime(descricao: frase),
-      );
-      final refs = await dono.repos.referencias.carregar();
-      // Data futura: uma data fixa vence e o anúncio passa a ser recusado.
-      final dia = DateTime.now().add(const Duration(days: 30));
-      final anuncio = await dono.repos.anuncios.criar(
-        RascunhoAnuncio(
-          idModalidade: refs.modalidades.last.id,
-          idNivelTecnico: refs.niveisTecnicos.first.id,
-          dataHoraInicio: DateTime(dia.year, dia.month, dia.day, 21),
-          duracaoMinutos: 60,
-          cidade: 'Cascavel',
-          siglaEstado: 'PR',
-          nomeLocal: 'Arena Biase Homologação',
-        ),
-      );
-      expect(Formatos.hora(anuncio.dataHoraInicio), '21:00');
-      final visto = await desafiante.repos.anuncios.obter(anuncio.id);
-      expect(Formatos.hora(visto.dataHoraInicio), '21:00');
-      expect(
-        Formatos.dataNumerica(visto.dataHoraInicio),
-        Formatos.dataNumerica(dia),
-      );
-      expect(visto.modalidade.nome, 'Futebol de Campo Reduzido');
-      final time = await desafiante.repos.times.buscar(dono.idTime);
-      expect(time.nome, 'União Esportiva');
-      expect(time.descricao, frase);
-    });
+    test(
+      'acentos e horário 21:00 chegam iguais a outro capitão',
+      skip: semLocalGoogle,
+      () async {
+        final dono = await _cadastrar('União Esportiva');
+        final desafiante = await _cadastrar('Taboão da Serra FC');
+        expect(dono.sessao.time.nome, 'União Esportiva');
+        const frase =
+            'Somos uma equipe de amigos apaixonados por futebol, união e competição saudável.';
+        await dono.repos.times.atualizar(
+          dono.idTime,
+          const AtualizacaoTime(descricao: frase),
+        );
+        final refs = await dono.repos.referencias.carregar();
+        // Data futura: uma data fixa vence e o anúncio passa a ser recusado.
+        final dia = DateTime.now().add(const Duration(days: 30));
+        final anuncio = await dono.repos.anuncios.criar(
+          RascunhoAnuncio(
+            idModalidade: refs.modalidades.last.id,
+            idNivelTecnico: refs.niveisTecnicos.first.id,
+            dataHoraInicio: DateTime(dia.year, dia.month, dia.day, 21),
+            duracaoMinutos: 60,
+            local: await localGoogleTeste(dono.repos),
+          ),
+        );
+        expect(Formatos.hora(anuncio.dataHoraInicio), '21:00');
+        final visto = await desafiante.repos.anuncios.obter(anuncio.id);
+        expect(Formatos.hora(visto.dataHoraInicio), '21:00');
+        expect(
+          Formatos.dataNumerica(visto.dataHoraInicio),
+          Formatos.dataNumerica(dia),
+        );
+        expect(visto.modalidade.nome, 'Futebol de Campo Reduzido');
+        final time = await desafiante.repos.times.buscar(dono.idTime);
+        expect(time.nome, 'União Esportiva');
+        expect(time.descricao, frase);
+      },
+    );
 
     test('token inválido salvo é descartado', () async {
       final armazenamento = ArmazenamentoEmMemoria()..token = 'token-invalido';
@@ -224,183 +225,193 @@ void main() {
       );
     });
 
-    test('fluxo de anúncio até a partida confirmada', () async {
-      final dono = await _cadastrar('Dono Flutter');
-      final escolhido = await _cadastrar('Escolhido Flutter');
-      final outro = await _cadastrar('Outro Flutter');
+    test(
+      'fluxo de anúncio até a partida confirmada',
+      skip: semLocalGoogle,
+      () async {
+        final dono = await _cadastrar('Dono Flutter');
+        final escolhido = await _cadastrar('Escolhido Flutter');
+        final outro = await _cadastrar('Outro Flutter');
 
-      final anuncio = await _publicar(dono);
-      expect(anuncio.status, StatusAnuncio.ativo);
-      expect(anuncio.valorAluguelPorTime, 80.5);
-      expect(anuncio.mandoCampo?.codigo, 'casa');
-      expect(anuncio.dataHoraInicio.isAfter(DateTime.now()), isTrue);
-      expect(anuncio.time.siglaExibicao, isNotEmpty);
+        final anuncio = await _publicar(dono);
+        expect(anuncio.status, StatusAnuncio.ativo);
+        expect(anuncio.valorAluguelPorTime, 80.5);
+        expect(anuncio.mandoCampo?.codigo, 'casa');
+        expect(anuncio.dataHoraInicio.isAfter(DateTime.now()), isTrue);
+        expect(anuncio.time.siglaExibicao, isNotEmpty);
 
-      final busca = await escolhido.repos.anuncios.buscar(
-        // Cidade inteira e com a UF (pedaço do nome não é mais cidade).
-        const FiltroAnuncios(
-          cidade: 'São Paulo',
-          siglaEstado: 'SP',
-          texto: 'Campo Flutter',
-        ),
-      );
-      expect(busca.map((a) => a.id), contains(anuncio.id));
-      final porData = await escolhido.repos.anuncios.buscar(
-        FiltroAnuncios(data: anuncio.dataHoraInicio, texto: 'Campo Flutter'),
-      );
-      expect(porData.map((a) => a.id), contains(anuncio.id));
-      expect(
-        (await dono.repos.anuncios.buscar(
-          const FiltroAnuncios(),
-        )).map((a) => a.time.id),
-        isNot(contains(dono.idTime)),
-      );
+        final busca = await escolhido.repos.anuncios.buscar(
+          // Cidade inteira e com a UF (pedaço do nome não é mais cidade).
+          const FiltroAnuncios(
+            cidade: 'São Paulo',
+            siglaEstado: 'SP',
+            texto: 'Campo Flutter',
+          ),
+        );
+        expect(busca.map((a) => a.id), contains(anuncio.id));
+        final porData = await escolhido.repos.anuncios.buscar(
+          FiltroAnuncios(data: anuncio.dataHoraInicio, texto: 'Campo Flutter'),
+        );
+        expect(porData.map((a) => a.id), contains(anuncio.id));
+        expect(
+          (await dono.repos.anuncios.buscar(
+            const FiltroAnuncios(),
+          )).map((a) => a.time.id),
+          isNot(contains(dono.idTime)),
+        );
 
-      final s1 = await escolhido.repos.solicitacoes.solicitar(anuncio.id);
-      final s2 = await outro.repos.solicitacoes.solicitar(anuncio.id);
-      expect(s1.status, StatusSolicitacao.pendente);
-      expect(s1.adversario(escolhido.idTime).id, dono.idTime);
+        final s1 = await escolhido.repos.solicitacoes.solicitar(anuncio.id);
+        final s2 = await outro.repos.solicitacoes.solicitar(anuncio.id);
+        expect(s1.status, StatusSolicitacao.pendente);
+        expect(s1.adversario(escolhido.idTime).id, dono.idTime);
 
-      // Antes do aceite não há chat: a API recusa ler e enviar.
-      expect(s1.chatLiberado, isFalse);
-      await expectLater(
-        escolhido.repos.solicitacoes.enviarMensagem(s1.id, 'Bora jogar?'),
-        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 403)),
-      );
-      await expectLater(
-        dono.repos.solicitacoes.mensagens(s1.id),
-        throwsA(isA<ApiException>()),
-      );
+        // Antes do aceite não há chat: a API recusa ler e enviar.
+        expect(s1.chatLiberado, isFalse);
+        await expectLater(
+          escolhido.repos.solicitacoes.enviarMensagem(s1.id, 'Bora jogar?'),
+          throwsA(
+            isA<ApiException>().having((e) => e.statusCode, 'status', 403),
+          ),
+        );
+        await expectLater(
+          dono.repos.solicitacoes.mensagens(s1.id),
+          throwsA(isA<ApiException>()),
+        );
 
-      final meus = await dono.repos.anuncios.listarDoMeuTime();
-      expect(meus.single.totalSolicitacoes, 2);
+        final meus = await dono.repos.anuncios.listarDoMeuTime();
+        expect(meus.single.totalSolicitacoes, 2);
 
-      // Só o dono aceita; o aceite confirma a partida e libera o chat.
-      await expectLater(
-        escolhido.repos.solicitacoes.confirmar(s1.id),
-        throwsA(isA<ApiException>()),
-      );
-      final aceita = await dono.repos.solicitacoes.confirmar(s1.id);
-      expect(aceita.status, StatusSolicitacao.confirmada);
-      expect(aceita.chatLiberado, isTrue);
-      expect(aceita.idPartida, isNotNull);
+        // Só o dono aceita; o aceite confirma a partida e libera o chat.
+        await expectLater(
+          escolhido.repos.solicitacoes.confirmar(s1.id),
+          throwsA(isA<ApiException>()),
+        );
+        final aceita = await dono.repos.solicitacoes.confirmar(s1.id);
+        expect(aceita.status, StatusSolicitacao.confirmada);
+        expect(aceita.chatLiberado, isTrue);
+        expect(aceita.idPartida, isNotNull);
 
-      final mensagem = await escolhido.repos.solicitacoes.enviarMensagem(
-        s1.id,
-        'Bora jogar?',
-      );
-      expect(mensagem.idTimeRemetente, escolhido.idTime);
-      final conversas = await dono.repos.solicitacoes.listarDoMeuTime();
-      final conversa = conversas.firstWhere((s) => s.id == s1.id);
-      expect(conversa.ultimaMensagem, 'Bora jogar?');
-      expect(conversa.mensagensNaoLidas, 1);
-      expect(await dono.repos.solicitacoes.mensagens(s1.id), hasLength(1));
-      final lado2 = aceita;
+        final mensagem = await escolhido.repos.solicitacoes.enviarMensagem(
+          s1.id,
+          'Bora jogar?',
+        );
+        expect(mensagem.idTimeRemetente, escolhido.idTime);
+        final conversas = await dono.repos.solicitacoes.listarDoMeuTime();
+        final conversa = conversas.firstWhere((s) => s.id == s1.id);
+        expect(conversa.ultimaMensagem, 'Bora jogar?');
+        expect(conversa.mensagensNaoLidas, 1);
+        expect(await dono.repos.solicitacoes.mensagens(s1.id), hasLength(1));
+        final lado2 = aceita;
 
-      final partida = await dono.repos.partidas.obter(lado2.idPartida!);
-      expect(partida.status, StatusPartida.confirmada);
-      expect(partida.adversarioDe(dono.idTime).id, escolhido.idTime);
-      expect(partida.placarPara(dono.idTime), '– × –');
-      expect(
-        (await escolhido.repos.partidas.proximaDoMeuTime())?.id,
-        partida.id,
-      );
-      expect(await escolhido.repos.partidas.listarDoMeuTime(), hasLength(1));
+        final partida = await dono.repos.partidas.obter(lado2.idPartida!);
+        expect(partida.status, StatusPartida.confirmada);
+        expect(partida.adversarioDe(dono.idTime).id, escolhido.idTime);
+        expect(partida.placarPara(dono.idTime), '– × –');
+        expect(
+          (await escolhido.repos.partidas.proximaDoMeuTime())?.id,
+          partida.id,
+        );
+        expect(await escolhido.repos.partidas.listarDoMeuTime(), hasLength(1));
 
-      expect(
-        (await outro.repos.solicitacoes.obter(s2.id)).status,
-        StatusSolicitacao.encerrada,
-      );
-      final avisos = await outro.repos.notificacoes.listar();
-      final aviso = avisos.itens.firstWhere(
-        (n) => n.tipo == TipoNotificacao.solicitacaoEncerrada,
-      );
-      expect(aviso.idSolicitacao, s2.id);
-      await outro.repos.notificacoes.marcarComoLida(aviso.id);
-      expect(
-        (await outro.repos.notificacoes.listar()).itens
-            .firstWhere((n) => n.id == aviso.id)
-            .lida,
-        isTrue,
-      );
+        expect(
+          (await outro.repos.solicitacoes.obter(s2.id)).status,
+          StatusSolicitacao.encerrada,
+        );
+        final avisos = await outro.repos.notificacoes.listar();
+        final aviso = avisos.itens.firstWhere(
+          (n) => n.tipo == TipoNotificacao.solicitacaoEncerrada,
+        );
+        expect(aviso.idSolicitacao, s2.id);
+        await outro.repos.notificacoes.marcarComoLida(aviso.id);
+        expect(
+          (await outro.repos.notificacoes.listar()).itens
+              .firstWhere((n) => n.id == aviso.id)
+              .lida,
+          isTrue,
+        );
 
-      await expectLater(
-        outro.repos.solicitacoes.solicitar(anuncio.id),
-        throwsA(isA<ApiException>()),
-      );
+        await expectLater(
+          outro.repos.solicitacoes.solicitar(anuncio.id),
+          throwsA(isA<ApiException>()),
+        );
 
-      // Cancelada antes do jogo: o anúncio volta a aceitar desafios (o
-      // desafiante não decide sobre a reabertura).
-      final cancelada = await escolhido.repos.partidas.cancelar(
-        partida.id,
-        reabrirAnuncio: false,
-      );
-      expect(cancelada.partida.status, StatusPartida.cancelada);
-      expect(cancelada.anuncioReaberto, isTrue);
+        // Cancelada antes do jogo: o anúncio volta a aceitar desafios (o
+        // desafiante não decide sobre a reabertura).
+        final cancelada = await escolhido.repos.partidas.cancelar(
+          partida.id,
+          reabrirAnuncio: false,
+        );
+        expect(cancelada.partida.status, StatusPartida.cancelada);
+        expect(cancelada.anuncioReaberto, isTrue);
 
-      final reaberto = (await dono.repos.anuncios.listarDoMeuTime()).firstWhere(
-        (a) => a.id == anuncio.id,
-      );
-      expect(reaberto.status, StatusAnuncio.ativo);
-      expect(reaberto.idPartidaAtiva, isNull);
-      expect(reaberto.totalPartidasCanceladas, 1);
-      expect(reaberto.totalSolicitacoesAceitas, 1);
+        final reaberto = (await dono.repos.anuncios.listarDoMeuTime())
+            .firstWhere((a) => a.id == anuncio.id);
+        expect(reaberto.status, StatusAnuncio.ativo);
+        expect(reaberto.idPartidaAtiva, isNull);
+        expect(reaberto.totalPartidasCanceladas, 1);
+        expect(reaberto.totalSolicitacoesAceitas, 1);
 
-      // A solicitação encerrada não volta; o outro time desafia de novo.
-      final nova = await outro.repos.solicitacoes.solicitar(anuncio.id);
-      expect(nova.id, isNot(s2.id));
-      expect(nova.status, StatusSolicitacao.pendente);
-      final doAnuncio = await dono.repos.solicitacoes.listarDoAnuncio(
-        anuncio.id,
-      );
-      final status = {for (final s in doAnuncio) s.id: s.status};
-      expect(status[s1.id], StatusSolicitacao.confirmada);
-      expect(status[s2.id], StatusSolicitacao.encerrada);
-      expect(status[nova.id], StatusSolicitacao.pendente);
-    });
+        // A solicitação encerrada não volta; o outro time desafia de novo.
+        final nova = await outro.repos.solicitacoes.solicitar(anuncio.id);
+        expect(nova.id, isNot(s2.id));
+        expect(nova.status, StatusSolicitacao.pendente);
+        final doAnuncio = await dono.repos.solicitacoes.listarDoAnuncio(
+          anuncio.id,
+        );
+        final status = {for (final s in doAnuncio) s.id: s.status};
+        expect(status[s1.id], StatusSolicitacao.confirmada);
+        expect(status[s2.id], StatusSolicitacao.encerrada);
+        expect(status[nova.id], StatusSolicitacao.pendente);
+      },
+    );
 
-    test('chat: enviada, entregue e visualizada chegam ao app', () async {
-      final dono = await _cadastrar('Dono Chat');
-      final desafiante = await _cadastrar('Desafiante Chat');
-      final anuncio = await _publicar(dono);
-      final s = await desafiante.repos.solicitacoes.solicitar(anuncio.id);
-      await dono.repos.solicitacoes.confirmar(s.id);
+    test(
+      'chat: enviada, entregue e visualizada chegam ao app',
+      skip: semLocalGoogle,
+      () async {
+        final dono = await _cadastrar('Dono Chat');
+        final desafiante = await _cadastrar('Desafiante Chat');
+        final anuncio = await _publicar(dono);
+        final s = await desafiante.repos.solicitacoes.solicitar(anuncio.id);
+        await dono.repos.solicitacoes.confirmar(s.id);
 
-      final enviada = await desafiante.repos.solicitacoes.enviarMensagem(
-        s.id,
-        'Levamos as bolas.',
-      );
-      expect(enviada.status, StatusMensagem.enviada);
-      // Quem enviou sincroniza: a própria mensagem não muda de estado.
-      expect(
-        (await desafiante.repos.solicitacoes.sincronizar()).mensagensNaoLidas,
-        0,
-      );
-      var vistas = await desafiante.repos.solicitacoes.mensagens(s.id);
-      expect(vistas.single.status, StatusMensagem.enviada);
+        final enviada = await desafiante.repos.solicitacoes.enviarMensagem(
+          s.id,
+          'Levamos as bolas.',
+        );
+        expect(enviada.status, StatusMensagem.enviada);
+        // Quem enviou sincroniza: a própria mensagem não muda de estado.
+        expect(
+          (await desafiante.repos.solicitacoes.sincronizar()).mensagensNaoLidas,
+          0,
+        );
+        var vistas = await desafiante.repos.solicitacoes.mensagens(s.id);
+        expect(vistas.single.status, StatusMensagem.enviada);
 
-      // O app do dono sincroniza (sem abrir a conversa): entregue.
-      expect(
-        (await dono.repos.solicitacoes.sincronizar()).mensagensNaoLidas,
-        1,
-      );
-      vistas = await desafiante.repos.solicitacoes.mensagens(s.id);
-      expect(vistas.single.status, StatusMensagem.entregue);
-      expect(vistas.single.dataLeitura, isNull);
+        // O app do dono sincroniza (sem abrir a conversa): entregue.
+        expect(
+          (await dono.repos.solicitacoes.sincronizar()).mensagensNaoLidas,
+          1,
+        );
+        vistas = await desafiante.repos.solicitacoes.mensagens(s.id);
+        expect(vistas.single.status, StatusMensagem.entregue);
+        expect(vistas.single.dataLeitura, isNull);
 
-      // O dono abre a conversa: visualizada.
-      await dono.repos.solicitacoes.mensagens(s.id);
-      expect(
-        (await dono.repos.solicitacoes.sincronizar()).mensagensNaoLidas,
-        0,
-      );
-      vistas = await desafiante.repos.solicitacoes.mensagens(s.id);
-      expect(vistas.single.status, StatusMensagem.visualizada);
-      expect(vistas.single.dataLeitura, isNotNull);
-    });
+        // O dono abre a conversa: visualizada.
+        await dono.repos.solicitacoes.mensagens(s.id);
+        expect(
+          (await dono.repos.solicitacoes.sincronizar()).mensagensNaoLidas,
+          0,
+        );
+        vistas = await desafiante.repos.solicitacoes.mensagens(s.id);
+        expect(vistas.single.status, StatusMensagem.visualizada);
+        expect(vistas.single.dataLeitura, isNotNull);
+      },
+    );
 
     test(
       'aceite encerra os outros pedidos do desafiante no mesmo horário',
+      skip: semLocalGoogle,
       () async {
         final joga = await _cadastrar('JOGA Horário');
         final donoA = await _cadastrar('Dono A Horário');
@@ -444,48 +455,57 @@ void main() {
       },
     );
 
-    test('Meus Desafios só traz os pedidos feitos pelo meu time', () async {
-      final a = await _cadastrar('Anunciante Filtro');
-      final b = await _cadastrar('Desafiante Filtro');
-      final anuncioA = await _publicar(a);
-      final anuncioB = await _publicar(b);
-      final deB = await b.repos.solicitacoes.solicitar(anuncioA.id);
-      final deA = await a.repos.solicitacoes.solicitar(anuncioB.id);
+    test(
+      'Meus Desafios só traz os pedidos feitos pelo meu time',
+      skip: semLocalGoogle,
+      () async {
+        final a = await _cadastrar('Anunciante Filtro');
+        final b = await _cadastrar('Desafiante Filtro');
+        final anuncioA = await _publicar(a);
+        final anuncioB = await _publicar(b);
+        final deB = await b.repos.solicitacoes.solicitar(anuncioA.id);
+        final deA = await a.repos.solicitacoes.solicitar(anuncioB.id);
 
-      final desafiosDeB = await b.repos.solicitacoes.listarDoMeuTime(
-        papel: PapelSolicitacao.solicitante,
-      );
-      expect(desafiosDeB.map((s) => s.id), [deB.id]);
-      expect(desafiosDeB.single.anuncio.id, anuncioA.id);
-      final recebidasDeB = await b.repos.solicitacoes.listarDoMeuTime(
-        papel: PapelSolicitacao.anunciante,
-      );
-      expect(recebidasDeB.map((s) => s.id), [deA.id]);
-      // Sem papel: as duas (lista de conversas).
-      expect(await b.repos.solicitacoes.listarDoMeuTime(), hasLength(2));
-      // Meus Anúncios: só o anúncio do próprio time.
-      final meus = await b.repos.anuncios.listarDoMeuTime();
-      expect(meus.map((x) => x.id), [anuncioB.id]);
-    });
+        final desafiosDeB = await b.repos.solicitacoes.listarDoMeuTime(
+          papel: PapelSolicitacao.solicitante,
+        );
+        expect(desafiosDeB.map((s) => s.id), [deB.id]);
+        expect(desafiosDeB.single.anuncio.id, anuncioA.id);
+        final recebidasDeB = await b.repos.solicitacoes.listarDoMeuTime(
+          papel: PapelSolicitacao.anunciante,
+        );
+        expect(recebidasDeB.map((s) => s.id), [deA.id]);
+        // Sem papel: as duas (lista de conversas).
+        expect(await b.repos.solicitacoes.listarDoMeuTime(), hasLength(2));
+        // Meus Anúncios: só o anúncio do próprio time.
+        final meus = await b.repos.anuncios.listarDoMeuTime();
+        expect(meus.map((x) => x.id), [anuncioB.id]);
+      },
+    );
 
-    test('editar, pausar, excluir e atualizar perfil', () async {
-      final c = await _cadastrar('Editor Flutter');
-      final anuncio = await _publicar(c);
-      final pausado = await c.repos.anuncios.alterarStatus(
-        anuncio.id,
-        StatusAnuncio.pausado,
-      );
-      expect(pausado.status, StatusAnuncio.pausado);
-      await c.repos.anuncios.excluir(anuncio.id);
-      expect(await c.repos.anuncios.listarDoMeuTime(), isEmpty);
-      final perfil = await c.repos.times.buscar(c.idTime);
-      expect(perfil.totalPartidasRealizadas, 0);
-      expect(perfil.mediaAvaliacao, isNull);
-      expect(await c.repos.partidas.avaliacoesDoTime(c.idTime), isEmpty);
-    });
+    test(
+      'editar, pausar, excluir e atualizar perfil',
+      skip: semLocalGoogle,
+      () async {
+        final c = await _cadastrar('Editor Flutter');
+        final anuncio = await _publicar(c);
+        final pausado = await c.repos.anuncios.alterarStatus(
+          anuncio.id,
+          StatusAnuncio.pausado,
+        );
+        expect(pausado.status, StatusAnuncio.pausado);
+        await c.repos.anuncios.excluir(anuncio.id);
+        expect(await c.repos.anuncios.listarDoMeuTime(), isEmpty);
+        final perfil = await c.repos.times.buscar(c.idTime);
+        expect(perfil.totalPartidasRealizadas, 0);
+        expect(perfil.mediaAvaliacao, isNull);
+        expect(await c.repos.partidas.avaliacoesDoTime(c.idTime), isEmpty);
+      },
+    );
 
     test(
       'central de notificações: contador, páginas, leitura e isolamento',
+      skip: semLocalGoogle,
       () async {
         final dono = await _cadastrar('Dono Avisos');
         final anuncio = await _publicar(dono);
@@ -550,6 +570,7 @@ void main() {
 
     test(
       'chat: envio repetido com o mesmo id e presença na conversa',
+      skip: semLocalGoogle,
       () async {
         final dono = await _cadastrar('Dono Chat F4');
         final visitante = await _cadastrar('Visita Chat F4');
@@ -587,6 +608,7 @@ void main() {
 
     test(
       'preferências de notificação: padrão, salvar e efeito no chat',
+      skip: semLocalGoogle,
       () async {
         final dono = await _cadastrar('Dono Prefs F5');
         final visitante = await _cadastrar('Visita Prefs F5');

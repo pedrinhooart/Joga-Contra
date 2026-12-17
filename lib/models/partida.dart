@@ -1,3 +1,4 @@
+import 'local_esportivo.dart';
 import 'referencia.dart';
 import 'time.dart';
 
@@ -30,6 +31,10 @@ class Partida {
     this.endereco,
     required this.cidade,
     required this.siglaEstado,
+    this.cep,
+    this.latitude,
+    this.longitude,
+    this.googlePlaceId,
     required this.status,
     this.golsAnunciante,
     this.golsAdversario,
@@ -50,8 +55,13 @@ class Partida {
   final ItemReferencia modalidade;
   final DateTime dataHoraInicio;
   final String nomeLocal;
-  final String? endereco;
+  final String? endereco, cep;
   final String cidade, siglaEstado;
+
+  /// Copiados do anúncio na confirmação. Coordenadas nulas em partidas
+  /// antigas e depois do prazo de retenção do Google (30 dias).
+  final double? latitude, longitude;
+  final String? googlePlaceId;
   final StatusPartida status;
 
   /// Placar opcional (exibido no histórico do perfil). Decisão pendente.
@@ -72,6 +82,17 @@ class Partida {
   final MinhaAvaliacao? minhaAvaliacao;
 
   bool get concluida => status == StatusPartida.realizada;
+
+  LocalDaPartida get localDaPartida => LocalDaPartida(
+    nome: nomeLocal,
+    endereco: endereco,
+    cidade: cidade,
+    siglaEstado: siglaEstado,
+    cep: cep,
+    latitude: latitude,
+    longitude: longitude,
+    googlePlaceId: googlePlaceId,
+  );
 
   ResumoTime adversarioDe(String idMeuTime) =>
       timeAnunciante.id == idMeuTime ? timeAdversario : timeAnunciante;
@@ -105,6 +126,10 @@ class Partida {
       endereco: endereco,
       cidade: cidade,
       siglaEstado: siglaEstado,
+      cep: cep,
+      latitude: latitude,
+      longitude: longitude,
+      googlePlaceId: googlePlaceId,
       status: novoStatus,
       golsAnunciante: golsAnunciante,
       golsAdversario: golsAdversario,
@@ -134,6 +159,10 @@ class Partida {
     endereco: json['endereco'] as String?,
     cidade: json['cidade'] as String,
     siglaEstado: json['siglaEstado'] as String,
+    cep: json['cep'] as String?,
+    latitude: numeroOuNulo(json['latitude']),
+    longitude: numeroOuNulo(json['longitude']),
+    googlePlaceId: json['googlePlaceId'] as String?,
     status: StatusPartida.deCodigo(json['status'] as String?),
     golsAnunciante: (json['golsAnunciante'] as num?)?.toInt(),
     golsAdversario: (json['golsAdversario'] as num?)?.toInt(),

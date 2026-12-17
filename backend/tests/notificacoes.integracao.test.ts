@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Central de notificações: API + MySQL. Grava contas e notificações fictícias
@@ -179,11 +180,11 @@ describe.runIf(ativo)('central de notificações (API + MySQL)', () => {
     const anuncio = await request(app)
       .post('/api/anuncios')
       .set('Authorization', `Bearer ${dono.token}`)
-      .send({
+      .send(await comLocalGoogle(dono.idUsuario, {
         idModalidade: 1, idCategoriaEtaria: 4, idNivelTecnico: 2, idMandoCampo: 1, quantidadeJogadores: 7,
         dataHoraInicio: new Date(Date.now() + 9 * 86_400_000).toISOString(), duracaoMinutos: 90,
         cidade: 'São Paulo', siglaEstado: 'SP', bairro: 'Centro', nomeLocal: 'Campo de Teste',
-      });
+      }));
     expect(anuncio.status).toBe(201);
     const pedido = await request(app)
       .post('/api/solicitacoes')

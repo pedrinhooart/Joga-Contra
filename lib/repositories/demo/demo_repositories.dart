@@ -604,30 +604,44 @@ class DemoBanco {
   ItemReferencia _ref(List<ItemReferencia> lista, int? id) =>
       lista.firstWhere((i) => i.id == id, orElse: () => lista.first);
 
+  /// Sem [RascunhoAnuncio.local] (edição que não trocou o local), mantém o
+  /// local de [atual], como a API.
   AnuncioPartida deRascunho(
     String id,
     RascunhoAnuncio r, {
     StatusAnuncio status = StatusAnuncio.ativo,
-  }) => AnuncioPartida(
-    id: id,
-    time: meuTime.resumo,
-    modalidade: _ref(referencias.modalidades, r.idModalidade),
-    categoriaEtaria: _ref(referencias.categoriasEtarias, r.idCategoriaEtaria),
-    nivelTecnico: _ref(referencias.niveisTecnicos, r.idNivelTecnico),
-    mandoCampo: r.idMandoCampo == null
-        ? null
-        : _ref(referencias.mandosCampo, r.idMandoCampo),
-    quantidadeJogadores: r.quantidadeJogadores,
-    dataHoraInicio: r.dataHoraInicio,
-    cidade: r.cidade,
-    siglaEstado: r.siglaEstado,
-    bairro: r.bairro,
-    nomeLocal: r.nomeLocal,
-    endereco: r.endereco,
-    valorAluguelPorTime: r.valorAluguelPorTime,
-    descricao: r.descricao,
-    status: status,
-  );
+    AnuncioPartida? atual,
+  }) {
+    final novo = r.local?.local;
+    if (novo == null && atual == null) {
+      throw StateError('Escolha o local da partida na pesquisa do Google.');
+    }
+    return AnuncioPartida(
+      id: id,
+      time: meuTime.resumo,
+      modalidade: _ref(referencias.modalidades, r.idModalidade),
+      categoriaEtaria: _ref(referencias.categoriasEtarias, r.idCategoriaEtaria),
+      nivelTecnico: _ref(referencias.niveisTecnicos, r.idNivelTecnico),
+      mandoCampo: r.idMandoCampo == null
+          ? null
+          : _ref(referencias.mandosCampo, r.idMandoCampo),
+      quantidadeJogadores: r.quantidadeJogadores,
+      dataHoraInicio: r.dataHoraInicio,
+      duracaoMinutos: r.duracaoMinutos,
+      cidade: novo?.cidade ?? atual!.cidade,
+      siglaEstado: novo?.siglaEstado ?? atual!.siglaEstado,
+      bairro: novo == null ? atual!.bairro : novo.bairro,
+      nomeLocal: novo?.nome ?? atual!.nomeLocal,
+      endereco: novo == null ? atual!.endereco : novo.endereco,
+      cep: novo == null ? atual!.cep : novo.cep,
+      latitude: novo == null ? atual!.latitude : novo.latitude,
+      longitude: novo == null ? atual!.longitude : novo.longitude,
+      googlePlaceId: novo?.placeId ?? atual!.googlePlaceId,
+      valorAluguelPorTime: r.valorAluguelPorTime,
+      descricao: r.descricao,
+      status: status,
+    );
+  }
 }
 
 Never _naoEncontrado(String o) => throw StateError('$o não encontrado.');
@@ -826,7 +840,12 @@ class _DemoAnuncios implements AnuncioRepository {
     if (!db.anuncios[i].podeEditar) {
       throw StateError('Anúncio encerrado ou expirado não pode ser editado.');
     }
-    db.anuncios[i] = db.deRascunho(id, dados, status: db.anuncios[i].status);
+    db.anuncios[i] = db.deRascunho(
+      id,
+      dados,
+      status: db.anuncios[i].status,
+      atual: db.anuncios[i],
+    );
     return db.comContagem(db.anuncios[i]);
   }
 
@@ -1003,6 +1022,10 @@ class _DemoSolicitacoes implements SolicitacaoRepository {
       endereco: s.anuncio.endereco,
       cidade: s.anuncio.cidade,
       siglaEstado: s.anuncio.siglaEstado,
+      cep: s.anuncio.cep,
+      latitude: s.anuncio.latitude,
+      longitude: s.anuncio.longitude,
+      googlePlaceId: s.anuncio.googlePlaceId,
       status: StatusPartida.confirmada,
     );
     db.partidas.add(partida);
@@ -1172,6 +1195,10 @@ class _DemoPartidas implements PartidaRepository {
       endereco: p.endereco,
       cidade: p.cidade,
       siglaEstado: p.siglaEstado,
+      cep: p.cep,
+      latitude: p.latitude,
+      longitude: p.longitude,
+      googlePlaceId: p.googlePlaceId,
       status: StatusPartida.cancelada,
     );
     // Mesma regra de proc_cancelar_partida: antes do início, o anúncio volta a
@@ -1276,26 +1303,119 @@ class _DemoNotificacoes implements NotificacaoRepository {
   }
 }
 
-/// Demonstração: sem fonte real de locais, não sugere nada (nunca inventa).
+/// Modo demonstração (sem API nem Google): estabelecimentos fictícios, com
+/// o nome marcado como demonstração, para percorrer o fluxo de pesquisa e
+/// seleção. Nunca usados fora do modo demonstração.
 class _DemoLocais implements LocalRepository {
   const _DemoLocais();
+
+  static const _locais = [
+    LocalGoogle(
+      placeId: 'demo_arena_society_01',
+      nome: 'Arena Society Demonstração',
+      endereco: 'Rua Exemplo, 100 - Vila Mariana, São Paulo - SP, 04101-000',
+      enderecoResumido: 'Rua Exemplo, 100 - Vila Mariana',
+      bairro: 'Vila Mariana',
+      cidade: 'São Paulo',
+      siglaEstado: 'SP',
+      cep: '04101-000',
+      latitude: -23.589,
+      longitude: -46.6345,
+    ),
+    LocalGoogle(
+      placeId: 'demo_quadra_futsal_02',
+      nome: 'Quadra de Futsal Demonstração',
+      endereco: 'Avenida Modelo, 2000 - Moema, São Paulo - SP, 04077-000',
+      enderecoResumido: 'Avenida Modelo, 2000 - Moema',
+      bairro: 'Moema',
+      cidade: 'São Paulo',
+      siglaEstado: 'SP',
+      cep: '04077-000',
+      latitude: -23.6009,
+      longitude: -46.6626,
+    ),
+    LocalGoogle(
+      placeId: 'demo_campo_futebol_03',
+      nome: 'Campo de Futebol Demonstração',
+      endereco: 'Rua Fictícia, 35 - Santo Amaro, São Paulo - SP, 04750-000',
+      enderecoResumido: 'Rua Fictícia, 35 - Santo Amaro',
+      bairro: 'Santo Amaro',
+      cidade: 'São Paulo',
+      siglaEstado: 'SP',
+      cep: '04750-000',
+      latitude: -23.6538,
+      longitude: -46.7106,
+    ),
+  ];
+
+  static ResultadoLocal _resultado(LocalGoogle l, Coordenadas? origem) =>
+      ResultadoLocal(
+        placeId: l.placeId,
+        nome: l.nome,
+        enderecoResumido: l.enderecoResumido,
+        cidade: l.cidade,
+        siglaEstado: l.siglaEstado,
+        distanciaMetros: origem == null
+            ? null
+            : distanciaMetros(origem, Coordenadas(l.latitude, l.longitude)),
+        esportivo: true,
+      );
+
+  static List<ResultadoLocal> _filtrar(String texto, Coordenadas? origem) {
+    final termos = _semAcentos(
+      texto.trim().toLowerCase(),
+    ).split(RegExp(r'\s+'));
+    return [
+      for (final l in _locais)
+        if (termos.every(
+          (t) =>
+              _semAcentos('${l.nome} ${l.endereco}'.toLowerCase()).contains(t),
+        ))
+          _resultado(l, origem),
+    ];
+  }
+
   @override
-  Future<LocaisDaCidade> daCidade(String siglaEstado, String cidade) async =>
-      const LocaisDaCidade([]);
+  Future<List<ResultadoLocal>> sugestoes(
+    String texto, {
+    required String sessao,
+    Coordenadas? origem,
+  }) async => _filtrar(texto, origem);
+
+  @override
+  Future<PesquisaLocais> pesquisar(String texto, {Coordenadas? origem}) async =>
+      PesquisaLocais(_filtrar(texto, origem), atribuicao: 'Demonstração');
+
+  @override
+  Future<List<ResultadoLocal>> proximos(Coordenadas origem) async =>
+      [for (final l in _locais) _resultado(l, origem)]
+        ..sort((a, b) => a.distanciaMetros!.compareTo(b.distanciaMetros!));
+
+  @override
+  Future<LocalSelecionado> detalhes(String placeId, {String? sessao}) async =>
+      LocalSelecionado(
+        _locais.firstWhere(
+          (l) => l.placeId == placeId,
+          orElse: () => _naoEncontrado('Estabelecimento'),
+        ),
+        'demonstracao',
+      );
 }
 
 /// Mesma cidade, sem diferenciar maiúsculas, acentos e espaços (como a
 /// collation da API).
 bool _mesmaCidade(String a, String b) {
-  String normal(String s) => s
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .replaceAll(RegExp('[áàâãä]'), 'a')
-      .replaceAll(RegExp('[éèêë]'), 'e')
-      .replaceAll(RegExp('[íìîï]'), 'i')
-      .replaceAll(RegExp('[óòôõö]'), 'o')
-      .replaceAll(RegExp('[úùûü]'), 'u')
-      .replaceAll('ç', 'c');
+  String normal(String s) =>
+      _semAcentos(s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '));
   return normal(a) == normal(b);
 }
+
+/// Texto em minúsculas sem acentos nem cedilha (comparações do modo
+/// demonstração).
+String _semAcentos(String s) => s
+    .replaceAll(RegExp('[áàâãä]'), 'a')
+    .replaceAll(RegExp('[éèêë]'), 'e')
+    .replaceAll(RegExp('[íìîï]'), 'i')
+    .replaceAll(RegExp('[óòôõö]'), 'o')
+    .replaceAll(RegExp('[úùûü]'), 'u')
+    .replaceAll('ç', 'c');

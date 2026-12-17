@@ -46,9 +46,12 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 | GET `/arquivos/...` | público | Imagens enviadas (endereço vem em `urlEscudo`) |
 | GET `/anuncios` | JWT | Busca (só anúncios disponíveis de outros times; todos os filtros juntos): `texto`, `cidade` + `siglaEstado` (cidade inteira, sem diferenciar acentos, maiúsculas e espaços; não é prefixo), `idModalidade`, `idNivelTecnico`, `data` (AAAA-MM-DD) e `horario` (HH:mm, a partir de), no horário local do anúncio, `pertoDoMeuTime=true` ("Jogos perto de você": cidade e UF do time autenticado lidas no banco; ignora `cidade`/`siglaEstado`), `fusoMinutos` (ignorado), `pagina`, `limite` (padrão 50, máx. 100). Valor inválido: 400. `idCategoriaEtaria` só encontra anúncios antigos, que têm categoria |
 | GET `/anuncios/meus`, `/anuncios/:id` | JWT | `/meus`: todos os anúncios não excluídos do time (inclusive encerrados e expirados, para o histórico), do jogo mais recente ao mais antigo. Cada anúncio traz `totalSolicitacoes` (pendentes), `totalSolicitacoesRecebidas`, `totalSolicitacoesAceitas`, `idPartidaAtiva` (partida confirmada ou realizada, ou `null`) e `totalPartidasCanceladas` |
-| POST `/anuncios` | capitão | Publica pelo próprio time. Obrigatórios: modalidade, nível, data e hora, `duracaoMinutos` (15 a 600), cidade, UF e local. Opcionais: `endereco`, `latitude`/`longitude` (juntas), taxa, descrição; categoria, quantidade, mando e bairro só por compatibilidade |
-| GET `/locais?uf=&cidade=` | JWT | Locais esportivos reais da cidade (OpenStreetMap, com cache de 7 dias em memória e disco). Devolve `{ fonte, atribuicao, locais }`; o app filtra localmente |
-| PUT `/anuncios/:id`, PATCH `/anuncios/:id/status`, DELETE `/anuncios/:id` | capitão dono | Editar, pausar/reativar, excluir (lógica) |
+| POST `/anuncios` | capitão | Publica pelo próprio time. Obrigatórios: modalidade, nível, data e hora (`dataHoraLocal`, convertida pelo fuso da UF do estabelecimento), `duracaoMinutos` (15 a 600) e `comprovanteLocal` (de `/locais/detalhes`). Sem ele: 400 `LOCAL_OBRIGATORIO`. Nome, endereço, cidade, UF, CEP, coordenadas e Place ID vêm do comprovante; enviados no corpo (`nomeLocal`, `endereco`, `latitude`, `cidade`...): 400 `LOCAL_MANUAL`. Opcionais: taxa, descrição; categoria, quantidade e mando só por compatibilidade |
+| GET `/locais/sugestoes?texto=&sessao=&lat=&lng=` | JWT | Sugestões do Google Places (Autocomplete New) enquanto o capitão digita. `texto` de 3 a 120 caracteres; `sessao` = UUID da sessão (o mesmo até os detalhes); `lat`/`lng` opcionais, sempre juntas. Devolve `{ resultados, atribuicao }`, só estabelecimentos (esportivos primeiro) |
+| GET `/locais/pesquisa?texto=&lat=&lng=` | JWT | Pesquisa por nome, endereço, cidade ou região (Text Search New). Devolve `{ resultados, regiao, atribuicao }`; `regiao` vem quando o texto era um lugar e a lista traz os estabelecimentos dali |
+| GET `/locais/proximos?lat=&lng=` | JWT | Estabelecimentos esportivos perto da localização (Nearby Search New), por distância |
+| GET `/locais/detalhes/:placeId?sessao=` | JWT | Confere o estabelecimento (Place Details New) e devolve `{ local, comprovante, atribuicao }`. O `comprovante` (assinado, 24 h, só para quem pesquisou) é o que `POST`/`PUT /anuncios` aceitam. Não utilizável: 422 `LOCAL_INVALIDO`; inexistente: 404 `LOCAL_NAO_ENCONTRADO`. Ver [Google Places](#google-places-local-da-partida) |
+| PUT `/anuncios/:id`, PATCH `/anuncios/:id/status`, DELETE `/anuncios/:id` | capitão dono | Editar, pausar/reativar, excluir (lógica). No PUT, `comprovanteLocal` troca o local; sem ele, o local atual é mantido (inclusive o de anúncios antigos, sem Place ID) |
 | GET `/anuncios/:id/solicitacoes` | capitão dono | Analisa quem solicitou |
 | POST `/solicitacoes` | capitão | "Tenho interesse"; repetir devolve a pendente existente |
 | GET `/solicitacoes/minhas?papel=` | participante | Conversas do meu time. `papel=solicitante`: só os desafios que o meu time enviou (Meus Desafios); `papel=anunciante`: só os recebidos. Marca como entregues as mensagens recebidas |
@@ -72,6 +75,17 @@ O `.env` é ignorado pelo Git. Variáveis: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_
 Confirmar, recusar, cancelar e excluir chamam os procedimentos `proc_*` do banco, que têm transação própria e bloqueiam o anúncio. Não os chame dentro de `emTransacao`.
 
 O servidor executa `proc_expirar_anuncios` ao iniciar e a cada hora (`services/rotinas.ts`). Com `ROTINAS_PRESERVAR_ATE` definida, a expiração que tocaria um anúncio criado até essa data não é executada e o log registra um aviso; como o procedimento é global, ela fica suspensa também para os anúncios novos.
+
+## Google Places (local da partida)
+
+O local da partida só pode ser um estabelecimento do Google Places, pesquisado pela API (`services/google-places.ts`, Places API (New)). Não existe local digitado: `POST /anuncios` exige o `comprovanteLocal` devolvido por `/locais/detalhes` (`services/comprovante-local.ts`: HMAC-SHA256 com chave derivada do `JWT_SECRET`, válido por 24 h e só para o capitão que pesquisou). O banco reforça a regra: anúncio novo sem `google_place_id` é recusado pelo gatilho (migração 20).
+
+- **Chave**: `GOOGLE_PLACES_API_KEY` só no `.env` do servidor, restrita ao IP e à Places API (New). Vai no cabeçalho `X-Goog-Api-Key`; nunca em respostas nem logs (`[chave]`). Sem ela: 503 `GOOGLE_PLACES_DESATIVADO` e não é possível publicar anúncios novos.
+- **Custo**: máscaras de campos mínimas, token de sessão nas sugestões, detalhes em paralelo do mesmo Place ID viram uma chamada, limite por capitão (300 sugestões e 90 demais pedidos a cada 15 min) e limite diário `GOOGLE_PLACES_LIMITE_DIARIO` (503 `GOOGLE_PLACES_LIMITE`). Google fora do ar ou chave recusada: 503 `GOOGLE_PLACES_INDISPONIVEL`.
+- **Filtro**: só estabelecimentos (sem endereços, ruas ou regiões), abertos, no Brasil, com cidade, UF e endereço; tipos esportivos primeiro, sem excluir os demais.
+- **Retenção**: Place ID sem prazo; latitude e longitude apagadas após `GOOGLE_PLACES_DIAS_COORDENADAS` (padrão 30) dias de `data_local_google`, pela rotina horária `expurgarCoordenadasGoogle` (`services/rotinas.ts`), que respeita `ROTINAS_PRESERVAR_ATE` e não altera `data_atualizacao`.
+
+Configuração do Google Cloud (projeto, faturamento, APIs, chaves, restrições, orçamento e testes): [docs/GOOGLE_MAPS_PLACES.md](../docs/GOOGLE_MAPS_PLACES.md).
 
 ## Encerramento automático das partidas
 
@@ -226,6 +240,7 @@ Redefinir a senha desativa todos os aparelhos da conta (as sessões caem; o app 
   - reputação, inclusive "sem avaliações".
 - `tests/encerramento.test.ts` (unitário): cálculo do fim (21:00 + 30/60 min, 23:30 + 90 min, virada do mês e do ano, fusos de SP e AM, partidas antigas sem duração).
 - `tests/lembretes-preferencias.integracao.test.ts`: lembretes com relógio injetado (janelas, repetição, cancelada, fuso, servidor fora do ar, falha no push) e preferências.
+- Local do Google Places: `tests/google-places.test.ts` (cliente da Places API com `fetch` simulado: filtros, ordenação, máscaras, sessão, limite diário, erros e chave fora dos logs), `tests/comprovante-local.test.ts` (assinatura, validade, dono e adulteração), `tests/locais.test.ts` (rotas `/locais`) e `tests/anuncio-local.test.ts` (POST/PUT: local obrigatório, campos manuais recusados, comprovante de outro capitão, troca e manutenção do local). Nenhum chama o Google. Em `tests/integracao.test.ts`, o cenário "local do Google Places" grava no MySQL, copia para a partida e apaga as coordenadas após 30 dias. Os testes de integração publicam com comprovantes gerados no próprio teste (`comLocalGoogle` em `tests/dados-teste.ts`).
 - `tests/chat-notificacoes.integracao.test.ts`: avisos de mensagem, envio repetido, presença na conversa, leitura e acesso.
 - `tests/push.integracao.test.ts`: dispositivos, fila de envio, falhas e tokens inválidos com um provedor de teste no lugar do Firebase (nada sai da máquina).
 - `tests/push-tempo-real.integracao.test.ts`: eventos reais da API com a fila acordada (como no servidor), restrita às contas do teste: tempo API → provedor (< 1,5 s), destinatários, duplicidade, conversa aberta/fechada, cancelamento (lembrete na fila não sai), preferências, Firebase fora do ar, reinício no meio do envio, eventos simultâneos e prioridade por tipo.

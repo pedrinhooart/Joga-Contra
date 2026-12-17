@@ -17,7 +17,7 @@ export const SELECT_ANUNCIO = `
          mc.ordem AS ordem_mando_campo,
          a.quantidade_jogadores, a.data_hora_inicio, a.duracao_minutos, a.cidade, a.sigla_estado, a.bairro,
          a.nome_local,
-         a.endereco, a.latitude, a.longitude, a.valor_aluguel_por_time, a.descricao, a.status,
+         a.endereco, a.cep, a.latitude, a.longitude, a.google_place_id, a.valor_aluguel_por_time, a.descricao, a.status,
          (SELECT COUNT(*) FROM solicitacoes_confronto s
            WHERE s.id_anuncio = a.id_anuncio AND s.status = 'pendente') AS total_solicitacoes,
          -- Histórico do anúncio: todos os desafios recebidos, os aceitos (um por
@@ -245,6 +245,12 @@ const mapearPartida = (r: Linha) => {
   endereco: r.endereco,
   cidade: r.cidade,
   siglaEstado: r.sigla_estado,
+  cep: r.cep ?? null,
+  /** Coordenadas do Google (apagadas após 30 dias, pelos termos do Google) ou do local antigo. */
+  latitude: r.latitude ?? null,
+  longitude: r.longitude ?? null,
+  /** Place ID do estabelecimento; null nas partidas anteriores ao Google Places (local digitado). */
+  googlePlaceId: r.google_place_id ?? null,
   status: r.status,
   golsAnunciante: r.gols_anunciante,
   golsAdversario: r.gols_adversario,

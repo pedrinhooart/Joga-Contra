@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Encerramento automático pela duração e avaliação entre as equipes.
@@ -62,10 +63,10 @@ describe.runIf(ativo)('encerramento automático e avaliação entre equipes', ()
   async function partida(dono: Conta, rival: Conta, o: { hora?: string; duracao?: number; dias?: number } = {}) {
     const dia = new Date(Date.now() + (o.dias ?? 20) * 24 * H).toISOString().slice(0, 10);
     const local = `${dia}T${o.hora ?? '21:00'}`;
-    const a = await api(dono).post('/anuncios').send({
+    const a = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idNivelTecnico: 2, quantidadeJogadores: 7, duracaoMinutos: o.duracao ?? 60,
       dataHoraLocal: local, cidade: 'Cascavel', siglaEstado: 'PR', nomeLocal: `Arena ${marca}`,
-    });
+    }));
     expect(a.status).toBe(201);
     const s = await api(rival).post('/solicitacoes').send({ idAnuncio: a.body.data.idAnuncio });
     expect(s.status).toBe(201);

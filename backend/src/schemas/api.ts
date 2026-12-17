@@ -54,8 +54,18 @@ export const atualizacaoTimeSchema = z
   })
   .partial();
 
-// Categoria, quantidade, mando e bairro são opcionais: o formulário atual não
-// os pede (anúncios antigos mantêm os seus). A duração é obrigatória.
+/**
+ * Campos do local digitado à mão (versões anteriores do app). Hoje o local só
+ * vem do Google Places, pelo comprovanteLocal: enviar qualquer um deles é
+ * rejeitado com LOCAL_MANUAL, para nenhum local entrar sem Place ID.
+ */
+export const CAMPOS_LOCAL_MANUAL = [
+  'nomeLocal', 'endereco', 'latitude', 'longitude', 'cidade', 'siglaEstado', 'bairro', 'cep', 'googlePlaceId',
+] as const;
+
+// Categoria, quantidade e mando são opcionais: o formulário atual não os pede
+// (anúncios antigos mantêm os seus). A duração é obrigatória. O local (nome,
+// endereço, cidade, UF, CEP, coordenadas e Place ID) vem do comprovanteLocal.
 export const anuncioSchema = z
   .object({
     idModalidade: idReferencia,
@@ -75,34 +85,30 @@ export const anuncioSchema = z
       .transform((v) => new Date(v))
       .optional(),
     duracaoMinutos: z.number().int().min(15).max(600),
-    cidade: z.string().trim().min(1).max(100),
-    siglaEstado,
-    bairro: textoOpcional(100),
-    nomeLocal: z.string().trim().min(1).max(160),
-    endereco: textoOpcional(255),
-    latitude: z.number().min(-90).max(90).nullish().transform((v) => v ?? null),
-    longitude: z.number().min(-180).max(180).nullish().transform((v) => v ?? null),
+    /**
+     * Local da partida: comprovante devolvido por GET /locais/detalhes/:placeId
+     * (estabelecimento conferido no Google Places). Obrigatório ao publicar; na
+     * edição, ausente mantém o local atual.
+     */
+    comprovanteLocal: z.string().trim().min(20).max(4000).optional(),
     valorAluguelPorTime: z.number().min(0).max(99999999).nullish().transform((v) => v ?? null),
     descricao: textoOpcional(1000),
   })
   .refine((a) => a.dataHoraLocal !== undefined || a.dataHoraInicio !== undefined, {
     message: 'Informe a data e o horário da partida.',
     path: ['dataHoraLocal'],
-  })
-  .refine((a) => (a.latitude === null) === (a.longitude === null), {
-    message: 'Informe latitude e longitude juntas.',
-    path: ['latitude'],
   });
 
-/** Anúncio validado, com o instante UTC calculado pelo fuso da UF do anúncio. */
-export const anuncioComInicioSchema = anuncioSchema.transform((a, ctx) => {
-  const inicio = a.dataHoraLocal ? utcDeHorarioLocal(a.dataHoraLocal, a.siglaEstado) : a.dataHoraInicio!;
+export type DadosAnuncio = z.infer<typeof anuncioSchema>;
+
+/** Instante UTC da partida, pelo fuso da UF do local. */
+export function inicioDoAnuncio(a: DadosAnuncio, uf: string): Date {
+  const inicio = a.dataHoraLocal ? utcDeHorarioLocal(a.dataHoraLocal, uf) : a.dataHoraInicio!;
   if (!inicio) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Data ou horário inválido.', path: ['dataHoraLocal'] });
-    return z.NEVER;
+    throw new z.ZodError([{ code: z.ZodIssueCode.custom, message: 'Data ou horário inválido.', path: ['dataHoraLocal'] }]);
   }
-  return { ...a, dataHoraInicio: inicio };
-});
+  return inicio;
+}
 
 export const statusAnuncioSchema = z.object({ status: z.enum(['ativo', 'pausado']) });
 

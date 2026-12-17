@@ -1,4 +1,5 @@
 import '../core/formatters.dart';
+import 'local_esportivo.dart';
 import 'referencia.dart';
 import 'time.dart';
 
@@ -35,8 +36,10 @@ class AnuncioPartida {
     this.bairro,
     required this.nomeLocal,
     this.endereco,
+    this.cep,
     this.latitude,
     this.longitude,
+    this.googlePlaceId,
     this.valorAluguelPorTime,
     this.descricao,
     this.status = StatusAnuncio.ativo,
@@ -63,10 +66,15 @@ class AnuncioPartida {
   final String cidade, siglaEstado;
   final String? bairro;
   final String nomeLocal;
-  final String? endereco;
+  final String? endereco, cep;
 
-  /// Coordenadas do local escolhido entre as sugestões.
+  /// Coordenadas do estabelecimento (Google Places). Nulas em anúncios
+  /// antigos e depois do prazo de retenção (a API apaga após 30 dias).
   final double? latitude, longitude;
+
+  /// Place ID do estabelecimento; nulo só em anúncios antigos, anteriores à
+  /// pesquisa no Google (continuam válidos e visíveis).
+  final String? googlePlaceId;
   final double? valorAluguelPorTime;
   final String? descricao;
   final StatusAnuncio status;
@@ -91,6 +99,18 @@ class AnuncioPartida {
   String get localExibicao => '$cidade, $siglaEstado';
 
   bool get temPartidaAtiva => idPartidaAtiva != null;
+
+  LocalDaPartida get localDaPartida => LocalDaPartida(
+    nome: nomeLocal,
+    endereco: endereco,
+    bairro: bairro,
+    cidade: cidade,
+    siglaEstado: siglaEstado,
+    cep: cep,
+    latitude: latitude,
+    longitude: longitude,
+    googlePlaceId: googlePlaceId,
+  );
 
   /// Mesmas regras do banco: só ativo ou pausado pode ser editado e
   /// pausado/reativado; encerrado e expirado ficam congelados.
@@ -122,8 +142,10 @@ class AnuncioPartida {
     bairro: bairro,
     nomeLocal: nomeLocal,
     endereco: endereco,
+    cep: cep,
     latitude: latitude,
     longitude: longitude,
+    googlePlaceId: googlePlaceId,
     valorAluguelPorTime: valorAluguelPorTime,
     descricao: descricao,
     status: status ?? this.status,
@@ -157,8 +179,10 @@ class AnuncioPartida {
     bairro: json['bairro'] as String?,
     nomeLocal: json['nomeLocal'] as String,
     endereco: json['endereco'] as String?,
+    cep: json['cep'] as String?,
     latitude: numeroOuNulo(json['latitude']),
     longitude: numeroOuNulo(json['longitude']),
+    googlePlaceId: json['googlePlaceId'] as String?,
     valorAluguelPorTime: numeroOuNulo(json['valorAluguelPorTime']),
     descricao: json['descricao'] as String?,
     status: StatusAnuncio.deCodigo(json['status'] as String?),
@@ -181,36 +205,28 @@ class RascunhoAnuncio {
     required this.idNivelTecnico,
     required this.dataHoraInicio,
     required this.duracaoMinutos,
-    required this.cidade,
-    required this.siglaEstado,
-    required this.nomeLocal,
-    this.endereco,
-    this.latitude,
-    this.longitude,
+    this.local,
     this.valorAluguelPorTime,
     this.descricao,
     this.idCategoriaEtaria,
     this.idMandoCampo,
     this.quantidadeJogadores,
-    this.bairro,
   });
 
   final int idModalidade, idNivelTecnico;
   final DateTime dataHoraInicio;
   final int duracaoMinutos;
-  final String cidade, siglaEstado;
-  final String nomeLocal;
 
-  /// Preenchidos quando o local vem das sugestões; nulos se digitado à mão.
-  final String? endereco;
-  final double? latitude, longitude;
+  /// Estabelecimento escolhido na pesquisa do Google Places. Obrigatório ao
+  /// publicar; nulo ao editar sem trocar o local (a API mantém o atual).
+  /// O local nunca é enviado como texto: só o comprovante da API.
+  final LocalSelecionado? local;
   final double? valorAluguelPorTime;
   final String? descricao;
 
   /// Fora do formulário atual. Só repassados ao editar um anúncio antigo,
   /// para não apagar o que ele já tinha.
   final int? idCategoriaEtaria, idMandoCampo, quantidadeJogadores;
-  final String? bairro;
 
   Map<String, dynamic> toJson() => {
     'idModalidade': idModalidade,
@@ -218,18 +234,12 @@ class RascunhoAnuncio {
     // Horário local da partida; a API converte pelo fuso da UF do anúncio.
     'dataHoraLocal': Formatos.dataHoraLocal(dataHoraInicio),
     'duracaoMinutos': duracaoMinutos,
-    'cidade': cidade,
-    'siglaEstado': siglaEstado,
-    'nomeLocal': nomeLocal,
-    'endereco': endereco,
-    'latitude': latitude,
-    'longitude': longitude,
+    if (local != null) 'comprovanteLocal': local!.comprovante,
     'valorAluguelPorTime': valorAluguelPorTime,
     'descricao': descricao,
     'idCategoriaEtaria': idCategoriaEtaria,
     'idMandoCampo': idMandoCampo,
     'quantidadeJogadores': quantidadeJogadores,
-    'bairro': bairro,
   };
 }
 

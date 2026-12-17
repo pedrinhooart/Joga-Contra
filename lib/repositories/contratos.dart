@@ -145,9 +145,26 @@ abstract interface class NotificacaoRepository {
 }
 
 /// Agrupa os repositórios para injeção nas telas.
-/// Locais esportivos reais de uma cidade, para sugerir no anúncio.
+/// Pesquisa do local da partida no Google Places (pela API: a chave do
+/// Google nunca fica no app). Não existe local digitado: o anúncio só aceita
+/// um estabelecimento conferido em [detalhes].
 abstract interface class LocalRepository {
-  Future<LocaisDaCidade> daCidade(String siglaEstado, String cidade);
+  /// Sugestões enquanto o capitão digita. [sessao]: token da pesquisa (UUID),
+  /// o mesmo até a escolha do resultado, para o Google cobrar uma sessão só.
+  Future<List<ResultadoLocal>> sugestoes(
+    String texto, {
+    required String sessao,
+    Coordenadas? origem,
+  });
+
+  /// Pesquisa por nome, endereço, cidade ou região.
+  Future<PesquisaLocais> pesquisar(String texto, {Coordenadas? origem});
+
+  /// Estabelecimentos esportivos perto da localização atual.
+  Future<List<ResultadoLocal>> proximos(Coordenadas origem);
+
+  /// Confere o estabelecimento escolhido e devolve o local com o comprovante.
+  Future<LocalSelecionado> detalhes(String placeId, {String? sessao});
 }
 
 /// Aparelho que recebe notificações push. A API associa o token à conta da

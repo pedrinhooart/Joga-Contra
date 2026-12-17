@@ -28,8 +28,32 @@ const schema = z.object({
   ROTINAS_PRESERVAR_ATE: z.coerce.date().optional(),
   /** Pasta das imagens enviadas (escudos). Relativa à pasta da API. */
   ARQUIVOS_DIR: z.string().min(1).default('arquivos'),
-  /** Servidor Overpass (OpenStreetMap) para a busca de locais esportivos. */
-  OVERPASS_URL: z.string().url().optional(),
+  // --- Google Places API (New): pesquisa do local da partida. Ver services/google-places.ts. ---
+  /**
+   * Chave da Places API (New), SOMENTE no servidor (nunca no app, no Git ou em
+   * logs). Restrinja-a no Google Cloud à Places API (New) e ao IP do servidor.
+   * Vazia: a pesquisa de locais responde "indisponível" e nenhum anúncio novo
+   * pode ser publicado (o local só pode vir do Google Places).
+   */
+  GOOGLE_PLACES_API_KEY: vazioComoAusente(z.string().trim().min(20).max(200).regex(/^\S+$/).optional()),
+  /** Teto de chamadas ao Google por dia (UTC), somando todos os usuários. Controle de custo. */
+  GOOGLE_PLACES_LIMITE_DIARIO: z.coerce.number().int().min(1).default(1000),
+  /** Tipos do Google usados em "perto de mim" (lista separada por vírgulas, até 50). */
+  GOOGLE_PLACES_TIPOS_PROXIMOS: vazioComoAusente(
+    z
+      .string()
+      .default('sports_complex,stadium,athletic_field,sports_club')
+      .transform((v) => [...new Set(v.split(',').map((t) => t.trim()).filter(Boolean))])
+      .refine((v) => v.length > 0 && v.length <= 50 && v.every((t) => /^[a-z_]{2,60}$/.test(t)), 'Tipos inválidos.'),
+  ),
+  /** Raio de "perto de mim", em metros (o Google aceita até 50 km). */
+  GOOGLE_PLACES_RAIO_PROXIMOS_M: z.coerce.number().int().min(500).max(50_000).default(10_000),
+  /**
+   * Dias que as coordenadas vindas do Google ficam gravadas (os termos do Google
+   * permitem até 30). Depois disso a API apaga latitude e longitude; o Place ID
+   * e o restante do local permanecem.
+   */
+  GOOGLE_PLACES_DIAS_COORDENADAS: z.coerce.number().int().min(1).max(30).default(30),
   /** Proxies confiáveis à frente da API (ex.: 1 atrás de um nginx). Define o IP real para os limites. */
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 

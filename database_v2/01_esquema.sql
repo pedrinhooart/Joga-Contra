@@ -235,8 +235,13 @@ CREATE TABLE anuncios_partidas (
   bairro                 VARCHAR(100) NULL,
   nome_local             VARCHAR(160) NOT NULL,
   endereco               VARCHAR(255) NULL,
+  cep                    CHAR(9) CHARACTER SET ascii COLLATE ascii_bin NULL
+                           COMMENT 'CEP do estabelecimento (00000-000), quando o Google informa.',
   latitude               DECIMAL(9,6) NULL,
   longitude              DECIMAL(9,6) NULL,
+  google_place_id        VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL
+                           COMMENT 'Place ID do Google. Obrigatório nos anúncios novos (gatilho); NULL nos anteriores à versão 20.',
+  data_local_google      DATETIME(3) NULL COMMENT 'UTC. Quando nome, endereço e coordenadas vieram do Google Places.',
   valor_aluguel_por_time DECIMAL(10,2) NULL,
   descricao              VARCHAR(1000) NULL,
   status                 VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'ativo'
@@ -261,6 +266,10 @@ CREATE TABLE anuncios_partidas (
   CONSTRAINT vr_anuncios_partidas_latitude CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90),
   CONSTRAINT vr_anuncios_partidas_longitude CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
   CONSTRAINT vr_anuncios_partidas_coordenadas CHECK ((latitude IS NULL) = (longitude IS NULL)),
+  CONSTRAINT vr_anuncios_partidas_google_place_id
+    CHECK (google_place_id IS NULL OR REGEXP_LIKE(google_place_id, '^[A-Za-z0-9_-]{10,255}$', 'c')),
+  CONSTRAINT vr_anuncios_partidas_cep CHECK (cep IS NULL OR REGEXP_LIKE(cep, '^[0-9]{5}-[0-9]{3}$', 'c')),
+  CONSTRAINT vr_anuncios_partidas_local_google CHECK ((google_place_id IS NULL) = (data_local_google IS NULL)),
   CONSTRAINT vr_anuncios_partidas_status CHECK (status IN ('ativo', 'pausado', 'encerrado', 'expirado')),
   -- Busca de adversários: status + período, com ou sem filtro de UF/cidade.
   -- busca_local começa por sigla_estado para também servir à chave estrangeira
@@ -268,7 +277,9 @@ CREATE TABLE anuncios_partidas (
   INDEX ind_anuncios_partidas_busca_data (status, data_hora_inicio),
   INDEX ind_anuncios_partidas_busca_local (sigla_estado, cidade, status, data_hora_inicio),
   -- "Meus anúncios" e "Meus jogos" (também atende a chave estrangeira de id_time).
-  INDEX ind_anuncios_partidas_time (id_time, status, data_hora_inicio)
+  INDEX ind_anuncios_partidas_time (id_time, status, data_hora_inicio),
+  -- Mesmo estabelecimento do Google em vários anúncios (Place ID).
+  INDEX ind_anuncios_partidas_google_place (google_place_id)
 ) ENGINE = InnoDB
   COMMENT = 'Anúncios de times procurando adversário.';
 
@@ -360,10 +371,16 @@ CREATE TABLE partidas (
                            COMMENT 'Duração combinada (cópia do anúncio). NULL nas partidas anteriores à versão 19.',
   nome_local             VARCHAR(160) NOT NULL,
   endereco               VARCHAR(255) NULL,
+  cep                    CHAR(9) CHARACTER SET ascii COLLATE ascii_bin NULL
+                           COMMENT 'CEP do estabelecimento (cópia do anúncio).',
   cidade                 VARCHAR(100) NOT NULL,
   sigla_estado           CHAR(2) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   latitude               DECIMAL(9,6) NULL,
   longitude              DECIMAL(9,6) NULL,
+  google_place_id        VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL
+                           COMMENT 'Place ID do Google (cópia do anúncio). NULL nas partidas anteriores à versão 20.',
+  data_local_google      DATETIME(3) NULL
+                           COMMENT 'UTC. Quando nome, endereço e coordenadas vieram do Google Places (cópia do anúncio).',
   valor_aluguel_por_time DECIMAL(10,2) NULL,
   status                 VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'confirmada'
                            COMMENT 'confirmada | realizada | cancelada',
@@ -406,6 +423,10 @@ CREATE TABLE partidas (
   CONSTRAINT vr_partidas_latitude CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90),
   CONSTRAINT vr_partidas_longitude CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180),
   CONSTRAINT vr_partidas_coordenadas CHECK ((latitude IS NULL) = (longitude IS NULL)),
+  CONSTRAINT vr_partidas_google_place_id
+    CHECK (google_place_id IS NULL OR REGEXP_LIKE(google_place_id, '^[A-Za-z0-9_-]{10,255}$', 'c')),
+  CONSTRAINT vr_partidas_cep CHECK (cep IS NULL OR REGEXP_LIKE(cep, '^[0-9]{5}-[0-9]{3}$', 'c')),
+  CONSTRAINT vr_partidas_local_google CHECK ((google_place_id IS NULL) = (data_local_google IS NULL)),
   CONSTRAINT vr_partidas_status CHECK (status IN ('confirmada', 'realizada', 'cancelada')),
   CONSTRAINT vr_partidas_cancelamento CHECK (
     (status = 'cancelada') = (id_time_cancelou IS NOT NULL AND data_cancelamento IS NOT NULL)),

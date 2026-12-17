@@ -4,6 +4,7 @@ import { motivoEmailIndisponivel } from './config/email.js';
 import { env } from './config/env.js';
 import { agendarEncerramentos } from './services/encerramento.js';
 import { agendarLembretes } from './services/lembretes.js';
+import { googlePlaces } from './services/google-places.js';
 import { agendarFilaPush, enviadorPush } from './services/push.js';
 import { agendarRotinas } from './services/rotinas.js';
 
@@ -31,6 +32,12 @@ const server = app.listen(env.PORT, env.HOST, async () => {
     enviadorPush()
       ? 'Push (Firebase Cloud Messaging): ligado.'
       : 'Push desligado (FIREBASE_CREDENCIAIS não configurada); as notificações internas continuam.',
+  );
+  // Só o estado; a chave nunca vai para o log.
+  console.log(
+    googlePlaces.ativo
+      ? `Google Places (local da partida): ligado, até ${env.GOOGLE_PLACES_LIMITE_DIARIO} chamadas por dia.`
+      : 'Google Places DESLIGADO (GOOGLE_PLACES_API_KEY não configurada): a pesquisa de locais responde 503 e não é possível publicar anúncios novos.',
   );
 });
 

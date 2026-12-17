@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Bloco 3: push imediato. Cada evento real da API acorda a fila logo depois
@@ -72,10 +73,10 @@ describe.runIf(ativo)('push em tempo real: eventos da API → Firebase', () => {
   });
 
   async function publicar(dono: Conta, inicio = new Date(Date.now() + 9 * 86_400_000)) {
-    const r = await api(dono).post('/anuncios').send({
+    const r = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idNivelTecnico: 2, dataHoraInicio: inicio.toISOString(), duracaoMinutos: 90,
       cidade: 'São Paulo', siglaEstado: 'SP', nomeLocal: 'Arena Tempo Real',
-    });
+    }));
     expect(r.status).toBe(201);
     return r.body.data.idAnuncio as string;
   }

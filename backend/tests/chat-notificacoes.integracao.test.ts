@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Notificações do chat (fase 4): API + MySQL + fila de push com um provedor de
@@ -52,11 +53,11 @@ describe.runIf(ativo)('notificações do chat', () => {
     const m = randomUUID().slice(0, 5);
     const dono = await novaConta(`União ${m}`);
     const joga = await novaConta(`JOGA ${m}`);
-    const anuncio = await api(dono).post('/anuncios').send({
+    const anuncio = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idCategoriaEtaria: 4, idNivelTecnico: 2, idMandoCampo: 1, quantidadeJogadores: 7,
       dataHoraInicio: new Date(Date.now() + 9 * 86_400_000).toISOString(), duracaoMinutos: 90,
       cidade: 'São Paulo', siglaEstado: 'SP', bairro: 'Centro', nomeLocal: 'Arena Chat',
-    });
+    }));
     const pedido = await api(joga).post('/solicitacoes').send({ idAnuncio: anuncio.body.data.idAnuncio });
     const idSolicitacao = pedido.body.data.idSolicitacao as string;
     if (confirmar) await api(dono).patch(`/solicitacoes/${idSolicitacao}/confirmar`).expect(200);

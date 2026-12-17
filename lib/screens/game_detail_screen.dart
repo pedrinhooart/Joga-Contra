@@ -6,6 +6,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/carregador.dart';
 import '../widgets/common.dart';
+import '../widgets/mapa_local.dart';
 
 class GameDetailScreen extends StatelessWidget {
   const GameDetailScreen({
@@ -105,13 +106,7 @@ class GameDetailScreen extends StatelessWidget {
                   (
                     Icons.place_outlined,
                     'Local',
-                    [
-                      [
-                        anuncio.nomeLocal,
-                        if (anuncio.bairro != null) anuncio.bairro!,
-                      ].join(' · '),
-                      ?anuncio.endereco,
-                    ].join('\n'),
+                    descricaoDoLocal(anuncio.localDaPartida),
                   ),
                   // Mando e quantidade só existem em anúncios antigos.
                   if (anuncio.mandoCampo != null)
@@ -166,6 +161,10 @@ class GameDetailScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: LocalNoMapa(anuncio.localDaPartida),
+                ),
                 if (anuncio.descricao?.trim().isNotEmpty ?? false) ...[
                   const Text(
                     'Sobre o jogo',

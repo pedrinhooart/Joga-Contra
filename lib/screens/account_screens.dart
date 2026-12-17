@@ -15,6 +15,7 @@ import '../widgets/campo_cidade.dart';
 import '../widgets/carregador.dart';
 import '../widgets/cartoes_jogo.dart';
 import '../widgets/common.dart';
+import '../widgets/mapa_local.dart';
 
 void _avisar(BuildContext context, String mensagem) =>
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1173,13 +1174,7 @@ class ConfirmationScreen extends StatelessWidget {
                   _Info(
                     icon: Icons.place_outlined,
                     label: 'Local',
-                    value: [
-                      partida.nomeLocal,
-                      [
-                        if (partida.endereco != null) partida.endereco!,
-                        '${partida.cidade}, ${partida.siglaEstado}',
-                      ].join(' · '),
-                    ].join('\n'),
+                    value: descricaoDoLocal(partida.localDaPartida),
                   ),
                   if (partida.concluida) ...[
                     const Divider(height: 22),
@@ -1191,17 +1186,8 @@ class ConfirmationScreen extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 8),
-                  ActionButton(
-                    'Abrir localização',
-                    outline: true,
-                    icon: Icons.place_outlined,
-                    expand: true,
-                    // Pendente: abrir app de mapas (requer url_launcher).
-                    onPressed: () => _avisar(
-                      context,
-                      'Abrir no mapa estará disponível em breve.',
-                    ),
-                  ),
+                  // Mapa e link a partir do local gravado na partida.
+                  LocalNoMapa(partida.localDaPartida),
                   const SizedBox(height: 8),
                   ActionButton(
                     'Conversar',

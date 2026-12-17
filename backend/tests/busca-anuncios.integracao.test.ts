@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Busca de jogos (API + MySQL): "Jogos perto de você" pela cidade do time e
@@ -56,10 +57,10 @@ describe.runIf(ativo)('busca de jogos: localização e filtros', () => {
     request(app).get('/api/anuncios').query({ limite: 100, ...query }).set('Authorization', `Bearer ${c.token}`);
 
   async function anunciar(dono: Conta, a: { cidade: string; uf: string; local: string; modalidade: number; nivel: number }) {
-    const r = await request(app).post('/api/anuncios').set('Authorization', `Bearer ${dono.token}`).send({
+    const r = await request(app).post('/api/anuncios').set('Authorization', `Bearer ${dono.token}`).send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: a.modalidade, idNivelTecnico: a.nivel, quantidadeJogadores: 7, duracaoMinutos: 90,
       dataHoraLocal: a.local, cidade: a.cidade, siglaEstado: a.uf, nomeLocal: `Campo ${marca}`,
-    });
+    }));
     expect(r.status).toBe(201);
     return r.body.data.idAnuncio as string;
   }

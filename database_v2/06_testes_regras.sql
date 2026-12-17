@@ -84,7 +84,9 @@ SET @s2 = 'c2222222-2222-4222-8222-222222222222', @s3 = 'c3333333-3333-4333-8333
     @s4 = 'c4444444-4444-4444-8444-444444444444', @s5 = 'c5555555-5555-4555-8555-555555555555',
     @s6 = 'c6666666-6666-4666-8666-666666666666', @s7 = 'c7777777-7777-4777-8777-777777777777',
     @s8 = 'c8888888-8888-4888-8888-888888888888', @s9 = 'c9191919-9191-4919-8919-919191919191',
-    @an6 = 'b6666666-6666-4666-8666-666666666666';
+    @an6 = 'b6666666-6666-4666-8666-666666666666', @an7 = 'b7777777-7777-4777-8777-777777777777';
+-- Place IDs fictícios no formato do Google (o banco só aceita local do Google Places).
+SET @gp = 'ChIJteste_Local_Google_01', @gp2 = 'ChIJteste_Local_Google_02';
 
 INSERT INTO usuarios (id_usuario, nome, email, hash_senha, sigla_estado) VALUES
   (@u1, 'Capitão Teste A', 'teste.a@example.com', @hash, 'SP'),
@@ -101,8 +103,9 @@ INSERT INTO times (id_time, id_capitao, nome, cidade, sigla_estado, quantidade_j
 INSERT INTO times_modalidades (id_time, id_modalidade) VALUES (@t1, 1), (@t2, 1), (@t3, 1), (@t4, 2);
 
 INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico,
-  id_mando_campo, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, valor_aluguel_por_time)
-VALUES (@an1, @t1, 1, 4, 2, 1, 7, UTC_TIMESTAMP(3) + INTERVAL 7 DAY, 'São Paulo', 'SP', 'Campo Teste', 120.00);
+  id_mando_campo, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, valor_aluguel_por_time,
+  google_place_id, data_local_google, latitude, longitude)
+VALUES (@an1, @t1, 1, 4, 2, 1, 7, UTC_TIMESTAMP(3) + INTERVAL 7 DAY, 'São Paulo', 'SP', 'Campo Teste', 120.00, @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308);
 
 -- -----------------------------------------------------------------------------
 -- Restrições de linha
@@ -118,17 +121,55 @@ CALL teste_deve_falhar('Capitão com dois times é rejeitado (um capitão por ti
 CALL teste_deve_falhar('Time com 4 jogadores é rejeitado',
   CONCAT("INSERT INTO times (id_time, id_capitao, nome, cidade, sigla_estado, quantidade_jogadores, id_categoria_etaria) VALUES ('a9999999-9999-4999-8999-999999999999', '", @u5, "', 'Outro', 'São Paulo', 'SP', 4, 4)"));
 CALL teste_deve_falhar('Anúncio sem nível técnico é rejeitado',
-  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X')"));
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308)"));
 CALL teste_deve_falhar('Anúncio com data passada é rejeitado',
-  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, 'São Paulo', 'SP', 'X')"));
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308)"));
 CALL teste_deve_falhar('Anúncio com 4 jogadores por equipe é rejeitado',
-  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 4, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X')"));
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 4, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308)"));
 CALL teste_deve_falhar('Anúncio com categoria inexistente é rejeitado (FK)',
-  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 99, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X')"));
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 99, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308)"));
 CALL teste_deve_falhar('Anúncio com só latitude (sem longitude) é rejeitado',
-  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, latitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', -23.5)"));
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, latitude, google_place_id, data_local_google) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', -23.5, @gp, UTC_TIMESTAMP(3))"));
 CALL teste_deve_falhar('Anúncio não pode nascer encerrado',
-  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, status) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', 'encerrado')"));
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, status, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', 'encerrado', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308)"));
+
+-- -----------------------------------------------------------------------------
+-- Local do Google Places (20): sem local digitado, Place ID obrigatório
+-- -----------------------------------------------------------------------------
+CALL teste_deve_falhar('Anúncio com local digitado (sem Place ID do Google) é rejeitado',
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'Local digitado', -23.55, -46.63)"));
+CALL teste_deve_falhar('Anúncio com Place ID e sem coordenadas é rejeitado',
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', @gp, UTC_TIMESTAMP(3))"));
+CALL teste_deve_falhar('Place ID fora do formato do Google é rejeitado',
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', 'local livre!', UTC_TIMESTAMP(3), -23.55, -46.63)"));
+CALL teste_deve_falhar('Latitude fora da faixa é rejeitada',
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', @gp, UTC_TIMESTAMP(3), 91, -46.63)"));
+CALL teste_deve_falhar('CEP fora do formato 00000-000 é rejeitado',
+  CONCAT("INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico, quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local, cep, google_place_id, data_local_google, latitude, longitude) VALUES ('b9999999-9999-4999-8999-999999999999', '", @t1, "', 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 1 DAY, 'São Paulo', 'SP', 'X', '01310100', @gp, UTC_TIMESTAMP(3), -23.55, -46.63)"));
+INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico,
+  quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, bairro, nome_local, endereco, cep,
+  google_place_id, data_local_google, latitude, longitude)
+VALUES (@an7, @t2, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 5 DAY, 'São Paulo', 'SP', 'Bela Vista', 'Arena Teste',
+  'Av. Paulista, 1000 - Bela Vista, São Paulo - SP, 01310-100, Brasil', '01310-100', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308);
+CALL teste_deve_falhar('Place ID sem a data da consulta ao Google é rejeitado',
+  CONCAT("UPDATE anuncios_partidas SET data_local_google = NULL WHERE id_anuncio = '", @an7, "'"));
+CALL teste_deve_falhar('O estabelecimento do Google não pode ser removido do anúncio',
+  CONCAT("UPDATE anuncios_partidas SET google_place_id = NULL, data_local_google = NULL WHERE id_anuncio = '", @an7, "'"));
+CALL teste_deve_falhar('Trocar o nome do local sem nova seleção no Google é rejeitado',
+  CONCAT("UPDATE anuncios_partidas SET nome_local = 'Nome digitado' WHERE id_anuncio = '", @an7, "'"));
+CALL teste_deve_falhar('Trocar as coordenadas sem nova seleção no Google é rejeitado',
+  CONCAT("UPDATE anuncios_partidas SET latitude = -10.000000, longitude = -50.000000 WHERE id_anuncio = '", @an7, "'"));
+CALL teste_executar('Editar a descrição mantém o local do Google',
+  CONCAT("UPDATE anuncios_partidas SET descricao = 'Traga colete' WHERE id_anuncio = '", @an7, "'"));
+CALL teste_executar('Trocar por outro estabelecimento selecionado no Google é aceito',
+  CONCAT("UPDATE anuncios_partidas SET google_place_id = @gp2, nome_local = 'Quadra Teste 2', endereco = 'R. Augusta, 500 - Consolação, São Paulo - SP, 01305-000, Brasil', bairro = 'Consolação', cep = '01305-000', latitude = -23.553000, longitude = -46.652000, data_local_google = UTC_TIMESTAMP(3) WHERE id_anuncio = '", @an7, "'"));
+CALL teste_executar('Apagar só as coordenadas (retenção de 30 dias do Google) é aceito',
+  CONCAT("UPDATE anuncios_partidas SET latitude = NULL, longitude = NULL, data_atualizacao = data_atualizacao WHERE id_anuncio = '", @an7, "'"));
+CALL teste_verificar('Sem coordenadas, o anúncio mantém Place ID, nome e endereço',
+  (SELECT google_place_id = @gp2 AND nome_local = 'Quadra Teste 2' AND cep = '01305-000' AND latitude IS NULL
+     FROM anuncios_partidas WHERE id_anuncio = @an7));
+CALL teste_verificar('Busca (vis_anuncios_disponiveis) traz Place ID e CEP',
+  (SELECT google_place_id = @gp AND cep IS NULL AND latitude IS NOT NULL FROM vis_anuncios_disponiveis WHERE id_anuncio = @an1));
 
 -- -----------------------------------------------------------------------------
 -- Solicitações
@@ -223,9 +264,10 @@ CALL teste_deve_falhar('Partida cancelada não volta a confirmada',
 -- Recusa, desistência e exclusão de anúncio
 -- -----------------------------------------------------------------------------
 INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico,
-  quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local)
-VALUES (@an2, @t1, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 3 DAY, 'São Paulo', 'SP', 'Campo 2'),
-       (@an5, @t1, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 4 DAY, 'São Paulo', 'SP', 'Campo 5');
+  quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local,
+  google_place_id, data_local_google, latitude, longitude)
+VALUES (@an2, @t1, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 3 DAY, 'São Paulo', 'SP', 'Campo 2', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308),
+       (@an5, @t1, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 4 DAY, 'São Paulo', 'SP', 'Campo 5', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308);
 INSERT INTO solicitacoes_confronto (id_solicitacao, id_anuncio, id_time_solicitante)
 VALUES (@s5, @an2, @t3), (@s6, @an2, @t4), (@s8, @an5, @t2);
 CALL teste_deve_falhar('Anúncio só fica encerrado quando existe partida (atualização direta)',
@@ -254,9 +296,10 @@ CALL teste_verificar('Exclusão lógica do anúncio encerra pendentes e notifica
 -- Partida realizada, avaliação e expiração (usa SLEEP)
 -- -----------------------------------------------------------------------------
 INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico,
-  quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local)
-VALUES (@an3, @t1, 2, 4, 2, 5, UTC_TIMESTAMP(3) + INTERVAL 3 SECOND, 'São Paulo', 'SP', 'Quadra 3'),
-       (@an4, @t3, 1, 4, 1, 7, UTC_TIMESTAMP(3) + INTERVAL 3 SECOND, 'São Paulo', 'SP', 'Campo 4');
+  quantidade_jogadores, data_hora_inicio, cidade, sigla_estado, nome_local,
+  google_place_id, data_local_google, latitude, longitude)
+VALUES (@an3, @t1, 2, 4, 2, 5, UTC_TIMESTAMP(3) + INTERVAL 3 SECOND, 'São Paulo', 'SP', 'Quadra 3', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308),
+       (@an4, @t3, 1, 4, 1, 7, UTC_TIMESTAMP(3) + INTERVAL 3 SECOND, 'São Paulo', 'SP', 'Campo 4', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308);
 INSERT INTO solicitacoes_confronto (id_solicitacao, id_anuncio, id_time_solicitante)
 VALUES (@s7, @an3, @t4), ('c7777777-0000-4777-8777-777777777777', @an4, @t2);
 CALL proc_confirmar_solicitacao(@s7, @u4);
@@ -282,14 +325,23 @@ UPDATE times SET nome = 'Teste D FC' WHERE id_time = @t4;
 
 -- Encerramento pela duração (19): fim = início + duração, com relógio informado.
 INSERT INTO anuncios_partidas (id_anuncio, id_time, id_modalidade, id_categoria_etaria, id_nivel_tecnico,
-  quantidade_jogadores, data_hora_inicio, duracao_minutos, cidade, sigla_estado, nome_local)
-VALUES (@an6, @t2, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 2 DAY, 60, 'São Paulo', 'SP', 'Campo 6');
+  quantidade_jogadores, data_hora_inicio, duracao_minutos, cidade, sigla_estado, nome_local, cep,
+  google_place_id, data_local_google, latitude, longitude)
+VALUES (@an6, @t2, 1, 4, 2, 7, UTC_TIMESTAMP(3) + INTERVAL 2 DAY, 60, 'São Paulo', 'SP', 'Campo 6', '01310-100', @gp, UTC_TIMESTAMP(3) - INTERVAL 1 DAY, -23.550520, -46.633308);
 INSERT INTO solicitacoes_confronto (id_solicitacao, id_anuncio, id_time_solicitante) VALUES (@s9, @an6, @t3);
 CALL proc_confirmar_solicitacao(@s9, @u3);
 CALL proc_confirmar_solicitacao(@s9, @u2);
 SET @p3 = (SELECT id_partida FROM partidas WHERE id_anuncio = @an6);
 SET @inicio3 = (SELECT data_hora_inicio FROM partidas WHERE id_partida = @p3);
 CALL teste_verificar('Partida copia a duração do anúncio', (SELECT duracao_minutos = 60 FROM partidas WHERE id_partida = @p3));
+CALL teste_verificar('Partida copia Place ID, CEP, coordenadas e data do Google do anúncio',
+  (SELECT p.google_place_id = a.google_place_id AND p.cep = '01310-100' AND p.data_local_google = a.data_local_google
+          AND p.latitude = a.latitude AND p.longitude = a.longitude AND p.nome_local = a.nome_local
+     FROM partidas p JOIN anuncios_partidas a ON a.id_anuncio = p.id_anuncio WHERE p.id_partida = @p3));
+CALL teste_deve_falhar('Place ID da partida é imutável',
+  CONCAT("UPDATE partidas SET google_place_id = @gp2 WHERE id_partida = '", @p3, "'"));
+CALL teste_deve_falhar('Coordenadas da partida não podem ser trocadas',
+  CONCAT("UPDATE partidas SET latitude = -10.000000, longitude = -50.000000 WHERE id_partida = '", @p3, "'"));
 CALL teste_deve_falhar('Duração da partida é imutável',
   CONCAT("UPDATE partidas SET duracao_minutos = 90 WHERE id_partida = '", @p3, "'"));
 CALL proc_concluir_partida(@p3, @inicio3 + INTERVAL 59 MINUTE, 0, @concluida);
@@ -306,6 +358,16 @@ CALL proc_concluir_partida(@p1, UTC_TIMESTAMP(3) + INTERVAL 30 DAY, 0, @concluid
 CALL teste_verificar('Partida cancelada não é concluída nem gera convite de avaliação',
   @concluida = 0 AND (SELECT status = 'cancelada' FROM partidas WHERE id_partida = @p1)
   AND NOT EXISTS (SELECT 1 FROM notificacoes WHERE id_partida = @p1 AND tipo = 'avaliacao_pendente'));
+CALL teste_executar('Coordenadas da partida podem ser apagadas (retenção de 30 dias do Google)',
+  CONCAT("UPDATE partidas SET latitude = NULL, longitude = NULL, data_atualizacao = data_atualizacao WHERE id_partida = '", @p3, "'"));
+CALL teste_verificar('Partida sem coordenadas mantém Place ID e o local',
+  (SELECT google_place_id = @gp AND latitude IS NULL AND nome_local = 'Campo 6' FROM partidas WHERE id_partida = @p3));
+CALL teste_executar('Anúncio excluído: apagar só as coordenadas (retenção) é aceito',
+  CONCAT("UPDATE anuncios_partidas SET latitude = NULL, longitude = NULL WHERE id_anuncio = '", @an5, "'"));
+CALL teste_verificar('Anúncio excluído ficou sem coordenadas e com o Place ID',
+  (SELECT data_exclusao IS NOT NULL AND latitude IS NULL AND google_place_id = @gp FROM anuncios_partidas WHERE id_anuncio = @an5));
+CALL teste_deve_falhar('Anúncio excluído continua sem aceitar outras alterações',
+  CONCAT("UPDATE anuncios_partidas SET descricao = 'x' WHERE id_anuncio = '", @an5, "'"));
 CALL teste_executar('Placar registrado após a partida realizada',
   CONCAT("UPDATE partidas SET gols_anunciante = 3, gols_adversario = 2 WHERE id_partida = '", @p2, "'"));
 

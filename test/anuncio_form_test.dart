@@ -1,73 +1,49 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joga_contra/core/formatters.dart';
 import 'package:joga_contra/models/anuncio_partida.dart';
-import 'package:joga_contra/models/local_esportivo.dart';
-import 'package:joga_contra/repositories/contratos.dart';
-import 'package:joga_contra/repositories/demo/demo_repositories.dart';
+import 'package:joga_contra/models/referencia.dart';
+import 'package:joga_contra/models/time.dart';
 import 'package:joga_contra/screens/activity_screens.dart';
 import 'package:joga_contra/services/municipios.dart';
-import 'package:joga_contra/state/app_state.dart';
 import 'package:joga_contra/widgets/campo_local.dart';
 
-/// Fonte de locais do teste (dados de exemplo só para o teste).
-class _LocaisTeste implements LocalRepository {
-  int consultas = 0;
-  @override
-  Future<LocaisDaCidade> daCidade(String siglaEstado, String cidade) async {
-    consultas++;
-    return const LocaisDaCidade([
-      LocalEsportivo(
-        nome: 'Arena Teste Society',
-        endereco: 'Rua A, 10 - Centro',
-        latitude: -23.5,
-        longitude: -46.6,
-      ),
-      LocalEsportivo(nome: 'Quadra Teste Bairro'),
-    ], atribuicao: '© fonte de teste');
-  }
-}
+import 'apoio_locais_falsos.dart';
 
-late _LocaisTeste _locais;
+late LocaisFalsos _locais;
 RascunhoAnuncio? _enviado;
 
-Future<void> _abrirFormulario(WidgetTester tester) async {
-  tester.view.physicalSize = const Size(700, 1400);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
+/// Campos que a API recusa (LOCAL_MANUAL): o app nunca os envia.
+const _camposLocalManual = [
+  'nomeLocal',
+  'endereco',
+  'latitude',
+  'longitude',
+  'cidade',
+  'siglaEstado',
+  'bairro',
+  'cep',
+  'googlePlaceId',
+];
+
+Future<void> _abrirFormulario(
+  WidgetTester tester, {
+  AnuncioPartida? editando,
+}) async {
   await tester.runAsync(Municipios.carregar);
-  final demo = criarRepositoriosDemo();
-  _locais = _LocaisTeste();
-  final state = AppState(
-    Repositorios(
-      auth: demo.auth,
-      referencias: demo.referencias,
-      times: demo.times,
-      anuncios: demo.anuncios,
-      solicitacoes: demo.solicitacoes,
-      partidas: demo.partidas,
-      notificacoes: demo.notificacoes,
-      locais: _locais,
-    ),
-  );
-  await state.inicializar();
+  _locais = LocaisFalsos();
+  final state = await estadoComLocais(_locais);
   _enviado = null;
-  await tester.pumpWidget(
-    AppScope(
-      state: state,
-      child: MaterialApp(
-        locale: const Locale('pt', 'BR'),
-        supportedLocales: const [Locale('pt', 'BR')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(
-          body: CreateGameScreen(onSalvar: (r) async => _enviado = r),
-        ),
+  await montar(
+    tester,
+    state,
+    Scaffold(
+      body: CreateGameScreen(
+        editando: editando,
+        onSalvar: (r) async => _enviado = r,
       ),
     ),
   );
-  await tester.pumpAndSettle();
 }
 
 Future<void> _escolherNoMenu(
@@ -84,20 +60,75 @@ Future<void> _escolherNoMenu(
   await tester.pumpAndSettle();
 }
 
-Future<void> _publicar(WidgetTester tester) async {
-  await tester.ensureVisible(find.text('Publicar anúncio'));
+Future<void> _tocar(WidgetTester tester, Finder alvo) async {
+  await tester.ensureVisible(alvo);
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Publicar anúncio'));
+  await tester.tap(alvo);
   await tester.pumpAndSettle();
 }
 
-Finder get _campoLocal =>
-    find.widgetWithText(TextFormField, 'Local da partida');
+Future<void> _publicar(
+  WidgetTester tester, {
+  String rotulo = 'Publicar anúncio',
+}) => _tocar(tester, find.text(rotulo));
+
+/// Pesquisa "arena" no Google (simulado) e confirma o primeiro resultado.
+Future<void> _escolherArena(WidgetTester tester, Finder abrir) async {
+  await _tocar(tester, abrir);
+  expect(find.text('Local da partida'), findsOneWidget); // título da pesquisa
+  await tester.enterText(find.byKey(const Key('pesquisa-local')), 'arena');
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Arena Teste Society'));
+  await tester.pumpAndSettle();
+  expect(find.text('Confirme o local'), findsOneWidget);
+  await tester.tap(find.text('Usar este local'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _preencherJogo(WidgetTester tester) async {
+  await _escolherNoMenu(tester, 'Modalidade', 'Futsal');
+  await _escolherNoMenu(tester, 'Nível do time', 'Avançado');
+  await _tocar(tester, find.widgetWithText(TextFormField, 'Data'));
+  final amanha = DateUtils.dateOnly(
+    DateTime.now(),
+  ).add(const Duration(days: 1));
+  await tester.tap(find.byIcon(Icons.edit_outlined).last); // digitar a data
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.byType(TextField).last,
+    Formatos.dataNumerica(amanha),
+  );
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
+  await _tocar(tester, find.widgetWithText(TextFormField, 'Horário'));
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
+  await _escolherNoMenu(tester, 'Duração da partida', '1 h 30 min');
+}
+
+/// Anúncio publicado antes da pesquisa no Google: sem Place ID nem CEP.
+final _anuncioAntigo = AnuncioPartida(
+  id: 'anuncio-antigo-teste',
+  time: const ResumoTime(id: 't1', nome: 'Time Teste'),
+  modalidade: const ItemReferencia(id: 2, codigo: 'futsal', nome: 'Futsal'),
+  nivelTecnico: const ItemReferencia(
+    id: 3,
+    codigo: 'avancado',
+    nome: 'Avançado',
+  ),
+  dataHoraInicio: DateTime.now().add(const Duration(days: 4)),
+  duracaoMinutos: 60,
+  cidade: 'Campinas',
+  siglaEstado: 'SP',
+  nomeLocal: 'Campo do Bairro Antigo',
+  endereco: 'Rua Antiga, 5',
+);
 
 void main() {
-  setUp(CampoLocal.limparCache);
-
-  testWidgets('formulário só com os campos do jogo', (tester) async {
+  testWidgets('formulário só com os campos do jogo e sem local manual', (
+    tester,
+  ) async {
     await _abrirFormulario(tester);
     for (final campo in [
       'Modalidade',
@@ -105,9 +136,8 @@ void main() {
       'Data',
       'Horário',
       'Duração da partida',
-      'Estado',
-      'Cidade',
       'Local da partida',
+      'Pesquisar estabelecimento esportivo',
     ]) {
       expect(find.text(campo), findsWidgets, reason: campo);
     }
@@ -116,21 +146,30 @@ void main() {
       'Quantidade de jogadores',
       'Mando de campo',
       'Bairro / região',
+      // Cidade e estado vêm do estabelecimento do Google.
+      'Estado',
+      'Cidade',
+      'Cadastrar local manualmente',
+      'Não encontrou? Informe o endereço',
     ]) {
       expect(find.text(removido), findsNothing, reason: removido);
     }
-    // Estado vem antes da cidade, que vem antes do local.
-    double y(String t) => tester.getTopLeft(find.text(t).first).dy;
-    expect(y('Estado'), lessThan(y('Cidade')));
-    expect(y('Cidade'), lessThan(y('Local da partida')));
+    // Não há campo de texto para o local: só a pesquisa.
+    expect(
+      find.widgetWithText(TextFormField, 'Local da partida'),
+      findsNothing,
+    );
   });
 
-  testWidgets('sem preencher, avisa data, horário e duração', (tester) async {
+  testWidgets('sem preencher, avisa data, horário, duração e local', (
+    tester,
+  ) async {
     await _abrirFormulario(tester);
     await _publicar(tester);
     expect(find.text('Escolha a data'), findsOneWidget);
     expect(find.text('Escolha o horário'), findsOneWidget);
     expect(find.text('Escolha a duração da partida'), findsOneWidget);
+    expect(find.text(mensagemLocalObrigatorio), findsOneWidget);
     expect(_enviado, isNull);
   });
 
@@ -199,73 +238,124 @@ void main() {
     expect(find.text('2 h 15 min'), findsOneWidget);
   });
 
-  testWidgets('local: sugestões da cidade, filtro, escolha e modo manual', (
+  testWidgets(
+    'local: pesquisa no Google, seleção, publicação só com o comprovante',
+    (tester) async {
+      await _abrirFormulario(tester);
+      await _escolherArena(tester, find.byKey(const Key('campo-local')));
+
+      // A sugestão e os detalhes usaram a mesma sessão (cobrança única).
+      expect(_locais.sugestoesPedidas, hasLength(1));
+      final sessao = _locais.sugestoesPedidas.single.$2;
+      expect(
+        RegExp(r'^[0-9a-f-]{36}$').hasMatch(sessao),
+        isTrue,
+        reason: sessao,
+      );
+      expect(_locais.detalhesPedidos.single, (
+        LocaisFalsos.arena.placeId,
+        sessao,
+      ));
+
+      // O formulário mostra o estabelecimento escolhido.
+      expect(find.text('Estabelecimento selecionado'), findsOneWidget);
+      expect(find.text('Arena Teste Society'), findsOneWidget);
+      expect(find.text('Rua A, 10 - Centro'), findsOneWidget);
+      expect(find.text('São Paulo/SP'), findsOneWidget);
+      expect(find.text('Alterar'), findsOneWidget);
+      expect(find.text('Remover'), findsOneWidget);
+
+      await _preencherJogo(tester);
+      await _publicar(tester);
+
+      final r = _enviado!;
+      expect(r.local!.local.placeId, LocaisFalsos.arena.placeId);
+      expect(r.duracaoMinutos, 90);
+      final json = r.toJson();
+      expect(json['comprovanteLocal'], 'comprovante-ChIJteste_arena_0001');
+      for (final campo in _camposLocalManual) {
+        expect(json.containsKey(campo), isFalse, reason: campo);
+      }
+      expect(json['idCategoriaEtaria'], isNull);
+      expect(json['quantidadeJogadores'], isNull);
+      expect(json['idMandoCampo'], isNull);
+
+      // Alterar abre a pesquisa com uma sessão nova (a anterior terminou
+      // nos detalhes).
+      await _tocar(tester, find.text('Alterar'));
+      await tester.enterText(find.byKey(const Key('pesquisa-local')), 'quadra');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(_locais.sugestoesPedidas.last.$2, isNot(sessao));
+      await tester.tap(find.text('Quadra Teste Bairro'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Usar este local'));
+      await tester.pumpAndSettle();
+      expect(find.text('Quadra Teste Bairro'), findsOneWidget);
+      expect(find.text('Arena Teste Society'), findsNothing);
+
+      // Remover limpa o local: sem estabelecimento, não publica.
+      await _tocar(tester, find.text('Remover'));
+      expect(find.text('Estabelecimento selecionado'), findsNothing);
+      expect(find.text('Pesquisar estabelecimento esportivo'), findsOneWidget);
+      _enviado = null;
+      await _publicar(tester);
+      expect(find.text(mensagemLocalObrigatorio), findsOneWidget);
+      expect(_enviado, isNull);
+    },
+  );
+
+  testWidgets('fechar a pesquisa sem escolher não preenche o local', (
     tester,
   ) async {
     await _abrirFormulario(tester);
-    // A cidade do time (São Paulo) já é válida: uma consulta, após a espera.
-    await tester.pump(const Duration(milliseconds: 600));
+    await _tocar(tester, find.byKey(const Key('campo-local')));
+    await tester.enterText(find.byKey(const Key('pesquisa-local')), 'arena');
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(_locais.consultas, 1);
-
-    await tester.ensureVisible(_campoLocal);
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.enterText(_campoLocal, 'arena');
-    await tester.pumpAndSettle();
-    expect(find.text('Arena Teste Society'), findsOneWidget);
-    expect(find.text('Quadra Teste Bairro'), findsNothing); // filtrado
-    expect(find.text('Dados © fonte de teste'), findsOneWidget);
-    expect(_locais.consultas, 1); // digitar não consulta de novo
-    await tester.tap(find.text('Arena Teste Society'));
-    await tester.pumpAndSettle();
-
-    // Preenche o resto e publica: vai com endereço e coordenadas.
-    await _escolherNoMenu(tester, 'Modalidade', 'Futsal');
-    await _escolherNoMenu(tester, 'Nível do time', 'Avançado');
-    await tester.tap(find.widgetWithText(TextFormField, 'Data'));
-    await tester.pumpAndSettle();
-    final amanha = DateUtils.dateOnly(
-      DateTime.now(),
-    ).add(const Duration(days: 1));
-    await tester.tap(find.byIcon(Icons.edit_outlined).last); // digitar a data
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(TextField).last,
-      Formatos.dataNumerica(amanha),
-    );
-    await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextFormField, 'Horário'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
-    await tester.pumpAndSettle();
-    await _escolherNoMenu(tester, 'Duração da partida', '1 h 30 min');
-    await _publicar(tester);
-
-    final r = _enviado!;
-    expect(r.nomeLocal, 'Arena Teste Society');
-    expect(r.endereco, 'Rua A, 10 - Centro');
-    expect((r.latitude, r.longitude), (-23.5, -46.6));
-    expect(r.duracaoMinutos, 90);
-    expect(r.cidade, 'São Paulo');
-    expect(r.siglaEstado, 'SP');
-    expect(
-      r.dataHoraInicio,
-      DateTime(amanha.year, amanha.month, amanha.day, 16),
-    );
-    expect(r.toJson()['idCategoriaEtaria'], isNull);
-    expect(r.toJson()['quantidadeJogadores'], isNull);
-    expect(r.toJson()['idMandoCampo'], isNull);
-    expect(r.toJson()['bairro'], isNull);
-
-    // Mudar o texto do local escolhido vira local digitado: sem coordenadas.
-    await tester.enterText(_campoLocal, 'Campo do Zé');
-    await tester.pumpAndSettle();
-    await _publicar(tester);
-    expect(_enviado!.nomeLocal, 'Campo do Zé');
-    expect(_enviado!.endereco, isNull);
-    expect(_enviado!.latitude, isNull);
+    expect(find.text('Estabelecimento selecionado'), findsNothing);
+    expect(_locais.detalhesPedidos, isEmpty);
   });
+
+  testWidgets(
+    'anúncio antigo, sem Place ID: continua válido e não reenvia o local',
+    (tester) async {
+      await _abrirFormulario(tester, editando: _anuncioAntigo);
+      expect(find.text('Local atual'), findsOneWidget);
+      expect(find.text('Campo do Bairro Antigo'), findsOneWidget);
+      expect(find.text('Campinas/SP'), findsOneWidget);
+      expect(
+        find.textContaining('Local cadastrado antes da pesquisa no Google'),
+        findsOneWidget,
+      );
+
+      // Salvar sem trocar: a API mantém o local gravado.
+      await _escolherNoMenu(tester, 'Duração da partida', '2 h');
+      await _publicar(tester, rotulo: 'Salvar alterações');
+      final json = _enviado!.toJson();
+      expect(_enviado!.local, isNull);
+      expect(json.containsKey('comprovanteLocal'), isFalse);
+      for (final campo in _camposLocalManual) {
+        expect(json.containsKey(campo), isFalse, reason: campo);
+      }
+
+      // Removido, só volta com um estabelecimento do Google.
+      await _tocar(tester, find.text('Remover'));
+      _enviado = null;
+      await _publicar(tester, rotulo: 'Salvar alterações');
+      expect(find.text(mensagemLocalObrigatorio), findsOneWidget);
+      expect(_enviado, isNull);
+      await _escolherArena(tester, find.byKey(const Key('campo-local')));
+      expect(find.text('Estabelecimento selecionado'), findsOneWidget);
+      await _publicar(tester, rotulo: 'Salvar alterações');
+      expect(
+        _enviado!.toJson()['comprovanteLocal'],
+        'comprovante-ChIJteste_arena_0001',
+      );
+    },
+  );
 
   testWidgets('cancelar a duração personalizada mantém a escolha anterior', (
     tester,

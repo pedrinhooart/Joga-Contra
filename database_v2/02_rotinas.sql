@@ -68,6 +68,10 @@ BEGIN
   IF NEW.data_hora_inicio <= UTC_TIMESTAMP(3) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A data e o horário da partida devem ser futuros.';
   END IF;
+  -- Local: somente estabelecimento selecionado no Google Places (nunca digitado).
+  IF NEW.google_place_id IS NULL OR NEW.data_local_google IS NULL OR NEW.latitude IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O local da partida deve ser um estabelecimento selecionado no Google Places.';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM times t JOIN usuarios u ON u.id_usuario = t.id_capitao
                  WHERE t.id_time = NEW.id_time AND t.data_arquivamento IS NULL
                    AND u.status_conta = 'ativa') THEN
@@ -77,12 +81,29 @@ END$$
 
 CREATE TRIGGER gat_anuncios_partidas_antes_atualizar
 BEFORE UPDATE ON anuncios_partidas FOR EACH ROW
-BEGIN
+corpo: BEGIN
   DECLARE v_partida_ativa BOOLEAN DEFAULT FALSE;
+  DECLARE v_local_alterado BOOLEAN DEFAULT FALSE;
 
   IF NEW.id_time <> OLD.id_time THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O time dono do anúncio não pode ser alterado.';
   END IF;
+
+  -- Retenção das coordenadas do Google (até 30 dias): apagar latitude e
+  -- longitude, sem mudar mais nada, é permitido em qualquer situação.
+  IF NEW.latitude IS NULL AND NEW.longitude IS NULL AND OLD.latitude IS NOT NULL
+     AND NEW.status <=> OLD.status AND NEW.data_exclusao <=> OLD.data_exclusao
+     AND NEW.data_hora_inicio <=> OLD.data_hora_inicio AND NEW.duracao_minutos <=> OLD.duracao_minutos
+     AND NEW.id_modalidade <=> OLD.id_modalidade AND NEW.id_categoria_etaria <=> OLD.id_categoria_etaria
+     AND NEW.id_nivel_tecnico <=> OLD.id_nivel_tecnico AND NEW.id_mando_campo <=> OLD.id_mando_campo
+     AND NEW.quantidade_jogadores <=> OLD.quantidade_jogadores
+     AND NEW.valor_aluguel_por_time <=> OLD.valor_aluguel_por_time AND NEW.descricao <=> OLD.descricao
+     AND NEW.nome_local <=> OLD.nome_local AND NEW.endereco <=> OLD.endereco AND NEW.bairro <=> OLD.bairro
+     AND NEW.cidade <=> OLD.cidade AND NEW.sigla_estado <=> OLD.sigla_estado AND NEW.cep <=> OLD.cep
+     AND NEW.google_place_id <=> OLD.google_place_id AND NEW.data_local_google <=> OLD.data_local_google THEN
+    LEAVE corpo;
+  END IF;
+
   IF OLD.data_exclusao IS NOT NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Anúncio excluído não pode ser alterado.';
   END IF;
@@ -112,11 +133,30 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Anúncio com partida confirmada não pode ser excluído.';
   END IF;
 
+  -- Local: o estabelecimento do Google não sai do anúncio, e trocar o local
+  -- exige um estabelecimento novo do Google Places (Place ID e data novos).
+  -- Coordenadas indo para NULL não contam como troca (retenção).
+  IF OLD.google_place_id IS NOT NULL AND NEW.google_place_id IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O estabelecimento do Google Places não pode ser removido do anúncio.';
+  END IF;
+  SET v_local_alterado =
+        NOT (OLD.nome_local <=> NEW.nome_local) OR NOT (OLD.endereco <=> NEW.endereco)
+     OR NOT (OLD.bairro <=> NEW.bairro) OR NOT (OLD.cidade <=> NEW.cidade)
+     OR NOT (OLD.sigla_estado <=> NEW.sigla_estado) OR NOT (OLD.cep <=> NEW.cep)
+     OR NOT (OLD.google_place_id <=> NEW.google_place_id)
+     OR (NEW.latitude IS NOT NULL AND NOT (OLD.latitude <=> NEW.latitude))
+     OR (NEW.longitude IS NOT NULL AND NOT (OLD.longitude <=> NEW.longitude));
+  IF v_local_alterado AND (NEW.google_place_id IS NULL OR NEW.latitude IS NULL
+       OR NEW.data_local_google IS NULL OR NEW.data_local_google <=> OLD.data_local_google) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'O local da partida deve ser um estabelecimento selecionado no Google Places.';
+  END IF;
+
   -- Conteúdo congelado enquanto encerrado/expirado.
   IF OLD.status IN ('encerrado', 'expirado') AND (
        NOT (OLD.data_hora_inicio <=> NEW.data_hora_inicio) OR NOT (OLD.nome_local <=> NEW.nome_local)
        OR NOT (OLD.endereco <=> NEW.endereco) OR NOT (OLD.cidade <=> NEW.cidade)
        OR NOT (OLD.sigla_estado <=> NEW.sigla_estado) OR NOT (OLD.id_modalidade <=> NEW.id_modalidade)
+       OR NOT (OLD.google_place_id <=> NEW.google_place_id) OR NOT (OLD.cep <=> NEW.cep)
        OR NOT (OLD.id_categoria_etaria <=> NEW.id_categoria_etaria)
        OR NOT (OLD.id_nivel_tecnico <=> NEW.id_nivel_tecnico)
        OR NOT (OLD.quantidade_jogadores <=> NEW.quantidade_jogadores)
@@ -260,6 +300,12 @@ BEGIN
   IF NEW.duracao_minutos IS NULL THEN
     SET NEW.duracao_minutos = (SELECT duracao_minutos FROM anuncios_partidas WHERE id_anuncio = NEW.id_anuncio);
   END IF;
+  -- Estabelecimento do Google: cópia do anúncio, como o nome e o endereço.
+  IF NEW.google_place_id IS NULL THEN
+    SET NEW.google_place_id = (SELECT google_place_id FROM anuncios_partidas WHERE id_anuncio = NEW.id_anuncio),
+        NEW.cep = (SELECT cep FROM anuncios_partidas WHERE id_anuncio = NEW.id_anuncio),
+        NEW.data_local_google = (SELECT data_local_google FROM anuncios_partidas WHERE id_anuncio = NEW.id_anuncio);
+  END IF;
 END$$
 
 CREATE TRIGGER gat_partidas_antes_atualizar
@@ -268,7 +314,7 @@ BEGIN
   IF NEW.status <> OLD.status AND NOT (OLD.status = 'confirmada' AND NEW.status IN ('realizada', 'cancelada')) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Transição de status da partida não permitida.';
   END IF;
-  -- Dados combinados são imutáveis.
+  -- Dados combinados são imutáveis. Das coordenadas, só a retenção (apagar).
   IF NOT (OLD.id_solicitacao <=> NEW.id_solicitacao) OR NOT (OLD.id_anuncio <=> NEW.id_anuncio)
      OR NOT (OLD.id_time_anunciante <=> NEW.id_time_anunciante)
      OR NOT (OLD.id_time_adversario <=> NEW.id_time_adversario)
@@ -278,7 +324,10 @@ BEGIN
      OR NOT (OLD.duracao_minutos <=> NEW.duracao_minutos)
      OR NOT (OLD.nome_local <=> NEW.nome_local) OR NOT (OLD.endereco <=> NEW.endereco)
      OR NOT (OLD.cidade <=> NEW.cidade) OR NOT (OLD.sigla_estado <=> NEW.sigla_estado)
-     OR NOT (OLD.latitude <=> NEW.latitude) OR NOT (OLD.longitude <=> NEW.longitude)
+     OR NOT (OLD.cep <=> NEW.cep) OR NOT (OLD.google_place_id <=> NEW.google_place_id)
+     OR NOT (OLD.data_local_google <=> NEW.data_local_google)
+     OR (NEW.latitude IS NOT NULL AND NOT (OLD.latitude <=> NEW.latitude))
+     OR (NEW.longitude IS NOT NULL AND NOT (OLD.longitude <=> NEW.longitude))
      OR NOT (OLD.valor_aluguel_por_time <=> NEW.valor_aluguel_por_time) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Os dados combinados da partida não podem ser alterados.';
   END IF;

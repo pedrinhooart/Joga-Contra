@@ -22,12 +22,12 @@ Banco novo, em português, criado a partir de [docs/AUDITORIA_DADOS_DINAMICOS.md
 
 | Ordem | Arquivo | Conteúdo | Pode repetir? |
 |---|---|---|---|
-| 1 | [01_esquema.sql](01_esquema.sql) | Banco, 22 tabelas, PKs, 42 FKs, UNIQUEs, 77 CHECKs, índices | Não: falha se as tabelas já existirem (proteção contra sobrescrita) |
+| 1 | [01_esquema.sql](01_esquema.sql) | Banco, 22 tabelas, PKs, 42 FKs, UNIQUEs, 83 CHECKs, índices | Não: falha se as tabelas já existirem (proteção contra sobrescrita) |
 | 2 | [02_rotinas.sql](02_rotinas.sql) | 17 gatilhos, 2 funções (`fn_inicio_local`, `fn_quando_texto`) e 8 procedimentos transacionais; evento opcional comentado | Não (falha se já existirem) |
 | 3 | [03_dados_referencia.sql](03_dados_referencia.sql) | Estados, modalidades, categorias, níveis, mandos, critérios | **Sim** (idempotente) |
 | 4 | [04_visoes.sql](04_visoes.sql) | 5 visões com os dados calculados para a API | Não (falha se já existirem) |
 | 5 | [05_validacao.sql](05_validacao.sql) | Somente `SELECT`/`EXPLAIN`: confere a estrutura e traz consultas de exemplo | Sim |
-| 6 | [06_testes_regras.sql](06_testes_regras.sql) | 75 testes automáticos das regras. **Somente em banco de teste** | Sim (limpa o que cria) |
+| 6 | [06_testes_regras.sql](06_testes_regras.sql) | 97 testes automáticos das regras. **Somente em banco de teste** | Sim (limpa o que cria) |
 | 7 | [07_cadastro_simplificado.sql](07_cadastro_simplificado.sql) | Migração: categoria e quantidade de jogadores do time ficam opcionais (`vis_perfis_times` com `LEFT JOIN`). **Só para bancos criados antes**: 01 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 10/11/2026 | Sim (idempotente) |
 | 8 | [08_anuncio_simplificado.sql](08_anuncio_simplificado.sql) | Migração: anúncio sem categoria e quantidade obrigatórias, coluna `duracao_minutos`, busca com `LEFT JOIN` e chat só após o aceite (gatilho de mensagens). **Só para bancos criados antes**: 01, 02 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 10/11/2026 | Não (ADD COLUMN) |
 | 9 | [09_modalidades.sql](09_modalidades.sql) | Modalidades: Society/Futebol Sintético, Futsal (antes "Futebol de quadra"), Futebol de Campo e Futebol de Campo Reduzido. Só cadastro de referência; anúncios antigos mantêm o id. Aplicada no `joga_contra_v2` em 23/11/2026 | Sim (idempotente) |
@@ -41,6 +41,7 @@ Banco novo, em português, criado a partir de [docs/AUDITORIA_DADOS_DINAMICOS.md
 | 17 | [17_reabrir_anuncio.sql](17_reabrir_anuncio.sql) | Ciclo do anúncio: partida confirmada e cancelada **antes do início** reabre o anúncio (`encerrado` → `ativo`). Coluna gerada `partidas.chave_ativa` + UNIQUE `un_partidas_anuncio_ativa` (no máximo **uma partida ativa** — confirmada ou realizada — por anúncio; as canceladas ficam no histórico); remove `un_partidas_anuncio` e `un_solicitacoes_confronto_confirmada`; recria o gatilho `gat_anuncios_partidas_antes_atualizar` e os procedimentos `proc_cancelar_partida` (novo 4º parâmetro `p_reabrir_anuncio`) e `proc_excluir_anuncio`. Não altera nem apaga dados. **Só para bancos criados antes**: 01 e 02 já trazem o resultado. Aplicada no `joga_contra_v2` em 09/12/2026 | Não (ADD COLUMN) |
 | 18 | [18_push_latencia.sql](18_push_latencia.sql) | Push imediato: coluna `envios_push.data_inicio_processamento` (primeira vez que a fila pegou o envio), para medir a espera na fila e o tempo até o Firebase aceitar (`npm run push:latencia`). Não altera nem apaga dados. **Só para bancos criados antes**: 01 já traz a coluna. Aplicada no `joga_contra_v2` em 09/12/2026 | Não (ADD COLUMN) |
 | 19 | [19_encerramento_avaliacoes.sql](19_encerramento_avaliacoes.sql) | Encerramento pela duração e avaliação entre equipes. Em `partidas`: `duracao_minutos` (copiada do anúncio na confirmação, de 15 a 600, imutável) e o retrato dos dois times no encerramento (`nome_time_*`, `sigla_time_*`, `url_escudo_*`, gravados uma única vez). Em `avaliacoes`: `nota` geral de 1 a 5 e `id_usuario_avaliador`, que o gatilho exige nas avaliações novas (nas antigas ficam NULL). Cria o procedimento `proc_concluir_partida` (uma partida por transação, com `FOR UPDATE`, idempotente) e reescreve `proc_marcar_partidas_realizadas` para usá-lo. Recria os gatilhos de partidas e de avaliações e as visões `vis_notas_avaliacoes` (nova) e `vis_estatisticas_times`. Não altera nem apaga dados. **Só para bancos criados antes**: 01, 02 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 16/12/2026 | Não (ADD COLUMN) |
+| 20 | [20_locais_google.sql](20_locais_google.sql) | Local da partida do Google Places: não existe mais local digitado. Em `anuncios_partidas` e `partidas`: `google_place_id` (Place ID, `ascii_bin`, formato do Google), `cep` (00000-000) e `data_local_google` (momento da consulta ao Place Details; existe junto com o Place ID), com CHECKs e o índice `ind_anuncios_partidas_google_place`. Recria os gatilhos de inserção e atualização das duas tabelas: anúncio novo exige Place ID, `data_local_google` e coordenadas; o Place ID não pode ser removido; trocar o local exige outro estabelecimento do Google (nova `data_local_google`); a partida copia os três campos do anúncio e não os altera. Permite só apagar latitude/longitude (retenção de 30 dias dos termos do Google), inclusive em anúncio excluído. Recria `vis_anuncios_disponiveis` com `cep` e `google_place_id`. Anúncios e partidas antigos (sem Place ID) continuam válidos. Não altera nem apaga dados. **Só para bancos criados antes**: 01, 02 e 04 já trazem o resultado. Aplicada no `joga_contra_v2` em 16/12/2026 (backup antes da aplicação em `D:\Joga Contra\backups\joga_contra_v2_antes_migracao20_20261216_155227.sql`) | Não (ADD COLUMN) |
 
 Nenhum script contém `DROP DATABASE` ou `DROP TABLE`. O 06 remove apenas os registros e os procedimentos auxiliares `teste_*` que ele mesmo criou.
 
@@ -163,9 +164,12 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 | `cidade` | VARCHAR(100) | S | |
 | `sigla_estado` | CHAR(2) | S | FK `estados` |
 | `bairro` | VARCHAR(100) | N | |
-| `nome_local` | VARCHAR(160) | S | Campo ou quadra |
-| `endereco` | VARCHAR(255) | N | |
-| `latitude`, `longitude` | DECIMAL(9,6) | N | Sempre em par e dentro dos limites |
+| `nome_local` | VARCHAR(160) | S | Nome do estabelecimento no Google Places (nos anúncios antigos, digitado) |
+| `endereco` | VARCHAR(255) | N | Endereço completo do Google |
+| `cep` | CHAR(9) | N | `00000-000`, quando o Google informa |
+| `latitude`, `longitude` | DECIMAL(9,6) | N | Do Google Places; sempre em par e dentro dos limites. Obrigatórias ao criar (gatilho). Apagadas (NULL) pela API 30 dias após `data_local_google` |
+| `google_place_id` | VARCHAR(255) ascii_bin | N* | Place ID do estabelecimento. *Obrigatório nos anúncios novos (gatilho); NULL só nos antigos. Não pode ser removido |
+| `data_local_google` | data | N | Quando o local foi conferido no Place Details. Junto com o Place ID (os dois ou nenhum) |
 | `valor_aluguel_por_time` | DECIMAL(10,2) | N | ≥ 0 |
 | `descricao` | VARCHAR(1000) | N | "Observações" |
 | `status` | VARCHAR(20) | S | `ativo`, `pausado`, `encerrado`, `expirado` |
@@ -212,7 +216,7 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 | `id_solicitacao` | uuid | S | UN. FK composta para a solicitação confirmada |
 | `id_anuncio` | uuid | S | FK. Várias partidas por anúncio ao longo do tempo, mas no máximo **uma ativa** (`un_partidas_anuncio_ativa`) |
 | `id_time_anunciante`, `id_time_adversario` | uuid | S | FKs `times`. Diferentes entre si |
-| `id_modalidade`, `quantidade_jogadores`, `data_hora_inicio`, `nome_local`, `endereco`, `cidade`, `sigla_estado`, `latitude`, `longitude`, `valor_aluguel_por_time` | conforme o anúncio | S/N | **Cópia** dos dados combinados. Imutável |
+| `id_modalidade`, `quantidade_jogadores`, `data_hora_inicio`, `nome_local`, `endereco`, `cep`, `cidade`, `sigla_estado`, `latitude`, `longitude`, `google_place_id`, `data_local_google`, `valor_aluguel_por_time` | conforme o anúncio | S/N | **Cópia** dos dados combinados. Imutável, exceto latitude/longitude, que só podem virar NULL (retenção de 30 dias do Google) |
 | `status` | VARCHAR(20) | S | `confirmada`, `realizada`, `cancelada` |
 | `gols_anunciante`, `gols_adversario` | TINYINT UNSIGNED | N | Os dois juntos, só quando `realizada` |
 | `id_time_cancelou` | uuid | N | FK `times`. Obrigatório quando cancelada (um dos dois times) |
@@ -254,7 +258,7 @@ Uso pela API (recuperação de senha por e-mail, sem mudança de estrutura): val
 | `vis_notas_avaliacoes` | Avaliação com `nota` efetiva (a nota geral ou, nas antigas, a média dos critérios) | Avaliações e reputação do time |
 | `vis_estatisticas_times` | `id_time`, `total_partidas_realizadas`, `media_avaliacao` (1 casa; NULL sem avaliações, nunca uma nota automática), `total_avaliacoes` | Estatísticas do Início e do Perfil |
 | `vis_perfis_times` | Time + nomes de categoria/nível + `nome_capitao` + estatísticas. **Sem e-mail ou telefone pessoal** | `GET /times/:id` |
-| `vis_anuncios_disponiveis` | Anúncio ativo, futuro e não excluído + time + nomes das referências + `total_solicitacoes` | Busca, Início, Mapa |
+| `vis_anuncios_disponiveis` | Anúncio ativo, futuro e não excluído (com `cep` e `google_place_id`) + time + nomes das referências + `total_solicitacoes` | Busca, Início, Mapa |
 | `vis_resumo_solicitacoes` | `ultima_mensagem`, `data_ultima_mensagem`, `nao_lidas_anunciante`, `nao_lidas_solicitante` | Lista de conversas |
 
 ---
@@ -606,6 +610,16 @@ Revalidação em 09/12/2026 (migração 17), num banco **temporário separado** 
 | Ciclo do anúncio (A–E) | 6/6 no teste de integração `backend/tests/anuncio-ciclo.integracao.test.ts` |
 
 | Privilégio mínimo (seção 10) | GRANTs aplicados: a API é **negada** em `UPDATE` de `solicitacoes_confronto`, `DELETE` de `partidas` e `DROP`, e **consegue** confirmar a partida via `proc_confirmar_solicitacao` |
+
+Revalidação em 16/12/2026 (migração 20), em bancos **temporários separados** no mesmo servidor (nome trocado em todos os scripts; o `joga_contra_v2` só recebeu a migração 20, depois do backup):
+
+| Verificação | Resultado |
+|---|---|
+| 01 a 04 num banco vazio (`joga_contra_v2_verif20r`) | Sem erros |
+| 06 (regras) | **97 aprovados, 0 reprovados**, inclusive a seção "Local do Google Places (20)": local digitado, Place ID sem coordenadas, Place ID ou CEP fora do formato e latitude fora da faixa recusados; remoção do Place ID e troca do local sem nova consulta recusadas; cópia para a partida; apagar coordenadas (também em anúncio excluído) aceito |
+| 20 aplicada numa cópia do banco com dados antigos (`joga_contra_v2_verif20m`) | Estrutura final idêntica à de uma instalação nova (01 a 04), salvo a forma de escrever os CHECKs (`_ascii` × `_utf8mb4`, efeito do ALTER TABLE) e a posição de um comentário no gatilho `gat_mensagens_antes_inserir`, anterior a esta migração; anúncios e partidas antigos sem Place ID continuam legíveis |
+| `joga_contra_v2` depois da 20 | 3 colunas novas em `anuncios_partidas`, `partidas` e na visão; 83 CHECKs |
+| API com o banco (`backend/tests/integracao.test.ts`, banco temporário) | Local obrigatório, gravado, copiado na partida e coordenadas apagadas após 30 dias |
 
 Observações para a API (colunas de identificador e status são `ascii_bin`):
 - Variáveis de sessão (`SET @x = '...'`) são `utf8mb4` e, comparadas a colunas `ascii_bin`, impedem o uso de índice. Literais e parâmetros preparados (como os do `mysql2.execute`) usam o índice normalmente. O script 05 já declara suas variáveis em `ascii`.

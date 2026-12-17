@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Push (FCM): dispositivos, fila de envio (outbox) e tratamento de falhas, com
@@ -66,11 +67,11 @@ describe.runIf(ativo)('push: dispositivos e fila de envio', () => {
 
   /** Desafio real: gera "Novo desafio recebido" (não lida) ao dono. */
   async function desafio(dono: Conta, visitante: Conta) {
-    const anuncio = await api(dono).post('/anuncios').send({
+    const anuncio = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idCategoriaEtaria: 4, idNivelTecnico: 2, idMandoCampo: 1, quantidadeJogadores: 7,
       dataHoraInicio: new Date(Date.now() + 9 * 86_400_000).toISOString(), duracaoMinutos: 90,
       cidade: 'São Paulo', siglaEstado: 'SP', bairro: 'Centro', nomeLocal: 'Arena Push',
-    });
+    }));
     expect(anuncio.status).toBe(201);
     const pedido = await api(visitante).post('/solicitacoes').send({ idAnuncio: anuncio.body.data.idAnuncio });
     expect(pedido.status).toBe(201);

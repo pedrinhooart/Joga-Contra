@@ -1,3 +1,4 @@
 {
-  "API_BASE_URL": "http://192.168.100.121:3000/api"
+  "API_BASE_URL": "http://192.168.100.121:3000/api",
+  "GOOGLE_MAPS_ATIVO": false
 }

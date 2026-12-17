@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Chave do Maps SDK for Android (restrita ao pacote e ao SHA-1 do app): só em
+// android/local.properties (fora do Git) ou na variável de ambiente
+// MAPS_API_KEY. Sem ela o app compila normalmente e o mapa fica desligado
+// (GOOGLE_MAPS_ATIVO=false). Ver docs/GOOGLE_MAPS_PLACES.md.
+val mapsApiKey: String = run {
+    val propriedades = Properties()
+    val arquivo = rootProject.file("local.properties")
+    if (arquivo.exists()) arquivo.inputStream().use { propriedades.load(it) }
+    propriedades.getProperty("MAPS_API_KEY") ?: System.getenv("MAPS_API_KEY") ?: ""
 }
 
 android {
@@ -23,6 +36,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
 
     buildTypes {

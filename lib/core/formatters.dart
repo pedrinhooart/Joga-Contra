@@ -83,6 +83,10 @@ abstract final class Formatos {
   /// "3,2 km"
   static String distancia(double km) => '${decimal(km)} km';
 
+  /// "350 m" abaixo de 1 km; "1,2 km" acima.
+  static String distanciaMetros(int metros) =>
+      metros < 1000 ? '$metros m' : distancia(metros / 1000);
+
   /// "Há 5 minutos", "Há 1 hora", "Ontem", "18/07"
   static String relativo(DateTime d, {DateTime? agora}) {
     final now = agora ?? DateTime.now();

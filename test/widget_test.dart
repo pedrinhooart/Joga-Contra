@@ -70,6 +70,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.drag(find.byType(ListView).first, const Offset(0, -600));
       await tester.pumpAndSettle();
+      // O local (mapa e "Abrir no Google Maps") fica antes do botão.
+      await tester.ensureVisible(find.text('Tenho interesse'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Tenho interesse'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sim, tenho interesse'));

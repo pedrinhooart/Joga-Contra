@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Lembretes de jogo e preferências (fase 5): API + MySQL, com relógio injetado
@@ -52,12 +53,12 @@ describe.runIf(ativo)('lembretes de jogo e preferências', () => {
 
   /** Anúncio do dono; `quando`: horário local ('AAAA-MM-DDTHH:MM') ou instante. */
   async function anunciar(dono: Conta, quando: { local?: string; instante?: Date }, uf = 'SP', cidade = 'São Paulo') {
-    const r = await api(dono).post('/anuncios').send({
+    const r = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idCategoriaEtaria: 4, idNivelTecnico: 2, idMandoCampo: 1, quantidadeJogadores: 7,
       dataHoraInicio: (quando.instante ?? new Date(Date.now() + 7 * 24 * H)).toISOString(),
       ...(quando.local ? { dataHoraLocal: quando.local } : {}),
       duracaoMinutos: 90, cidade, siglaEstado: uf, bairro: 'Centro', nomeLocal: 'Arena Biase',
-    });
+    }));
     expect(r.status).toBe(201);
     return r.body.data.idAnuncio as string;
   }

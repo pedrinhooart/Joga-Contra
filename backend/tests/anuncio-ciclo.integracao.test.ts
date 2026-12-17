@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { comLocalGoogle } from './dados-teste.js';
 
 /**
  * Ciclo de vida do anúncio (Bloco 2): partida confirmada e cancelada antes do
@@ -43,10 +44,10 @@ describe.runIf(ativo)('ciclo de vida do anúncio: cancelamento e reabertura', ()
   async function anunciar(dono: Conta, horas = 24 * 10) {
     const inicio = new Date(Math.ceil((Date.now() + horas * H) / 60_000) * 60_000);
     const local = new Date(inicio.getTime() - 3 * H).toISOString().slice(0, 16);
-    const r = await api(dono).post('/anuncios').send({
+    const r = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       idModalidade: 1, idNivelTecnico: 2, quantidadeJogadores: 7, duracaoMinutos: 90,
       dataHoraLocal: local, cidade: 'Cascavel', siglaEstado: 'PR', nomeLocal: `Arena ${marca}`,
-    });
+    }));
     expect(r.status).toBe(201);
     return { idAnuncio: r.body.data.idAnuncio as string, inicio };
   }

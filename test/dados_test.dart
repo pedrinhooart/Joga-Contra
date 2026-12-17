@@ -151,9 +151,6 @@ void main() {
         idNivelTecnico: 1,
         dataHoraInicio: DateTime(2026, 11, 26, 21),
         duracaoMinutos: 60,
-        cidade: 'Cascavel',
-        siglaEstado: 'PR',
-        nomeLocal: 'Arena Biase',
       ).toJson();
       expect(json['dataHoraLocal'], '2026-11-26T21:00:00');
       expect(json.containsKey('dataHoraInicio'), isFalse);

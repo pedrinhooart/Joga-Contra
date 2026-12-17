@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joga_contra/main.dart';
 import 'package:joga_contra/models/anuncio_partida.dart';
+import 'package:joga_contra/models/local_esportivo.dart';
 import 'package:joga_contra/models/usuario.dart';
 import 'package:joga_contra/repositories/demo/demo_repositories.dart';
 import 'package:joga_contra/services/municipios.dart';
@@ -95,10 +96,24 @@ void main() {
             idNivelTecnico: 2,
             dataHoraInicio: DateTime.now().add(const Duration(days: 3)),
             duracaoMinutos: 90,
-            cidade: "Santa Bárbara d'Oeste",
-            siglaEstado: 'SP',
-            nomeLocal: 'Arena Poliesportiva Municipal Jardim Esperança',
-            endereco: 'Avenida Monte Castelo, 1234 - Jardim Esperança',
+            local: const LocalSelecionado(
+              LocalGoogle(
+                placeId: 'demo_tamanhos_tela_01',
+                nome: 'Arena Poliesportiva Municipal Jardim Esperança',
+                endereco:
+                    'Avenida Monte Castelo, 1234 - Jardim Esperança, '
+                    "Santa Bárbara d'Oeste - SP, 13450-000",
+                enderecoResumido:
+                    'Avenida Monte Castelo, 1234 - Jardim Esperança',
+                bairro: 'Jardim Esperança',
+                cidade: "Santa Bárbara d'Oeste",
+                siglaEstado: 'SP',
+                cep: '13450-000',
+                latitude: -22.7536,
+                longitude: -47.4136,
+              ),
+              'demonstracao',
+            ),
           ),
         );
         final raiz = GlobalKey();

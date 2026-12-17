@@ -84,8 +84,11 @@ export const mapearAnuncio = (r: Linha) => ({
   bairro: r.bairro,
   nomeLocal: r.nome_local,
   endereco: r.endereco,
+  cep: r.cep ?? null,
   latitude: r.latitude ?? null,
   longitude: r.longitude ?? null,
+  /** Place ID do estabelecimento; null nos anúncios anteriores ao Google Places (local digitado). */
+  googlePlaceId: r.google_place_id ?? null,
   valorAluguelPorTime: r.valor_aluguel_por_time,
   descricao: r.descricao,
   status: r.status,

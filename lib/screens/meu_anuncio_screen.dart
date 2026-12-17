@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../widgets/carregador.dart';
 import '../widgets/cartoes_jogo.dart';
 import '../widgets/common.dart';
+import '../widgets/mapa_local.dart';
 
 typedef _DadosMeuAnuncio = ({
   AnuncioPartida anuncio,
@@ -176,11 +177,7 @@ class MeuAnuncioScreen extends StatelessWidget {
                   (
                     Icons.place_outlined,
                     'Local',
-                    [
-                      [a.nomeLocal, ?a.bairro].join(' · '),
-                      ?a.endereco,
-                      a.localExibicao,
-                    ].join('\n'),
+                    descricaoDoLocal(a.localDaPartida),
                   ),
                   if (a.valorAluguelPorTime != null)
                     (
@@ -192,6 +189,10 @@ class MeuAnuncioScreen extends StatelessWidget {
                     ),
                 ])
                   _Detalhe(linha.$1, linha.$2, linha.$3),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: LocalNoMapa(a.localDaPartida),
+                ),
                 if (a.descricao?.trim().isNotEmpty ?? false) ...[
                   const Text(
                     'Sobre o jogo',

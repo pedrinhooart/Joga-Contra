@@ -355,13 +355,53 @@ class ApiLocalRepository implements LocalRepository {
   ApiLocalRepository(this._api);
   final ApiClient _api;
   @override
-  Future<LocaisDaCidade> daCidade(String siglaEstado, String cidade) async {
+  Future<List<ResultadoLocal>> sugestoes(
+    String texto, {
+    required String sessao,
+    Coordenadas? origem,
+  }) async {
     final dados =
-        await _api.get('/locais', query: {'uf': siglaEstado, 'cidade': cidade})
+        await _api.get(
+              '/locais/sugestoes',
+              query: {'texto': texto, 'sessao': sessao, ...?origem?.toQuery()},
+            )
             as _Json;
-    return LocaisDaCidade(
-      _lista(dados['locais'], LocalEsportivo.fromJson),
+    return _lista(dados['resultados'], ResultadoLocal.fromJson);
+  }
+
+  @override
+  Future<PesquisaLocais> pesquisar(String texto, {Coordenadas? origem}) async {
+    final dados =
+        await _api.get(
+              '/locais/pesquisa',
+              query: {'texto': texto, ...?origem?.toQuery()},
+            )
+            as _Json;
+    return PesquisaLocais(
+      _lista(dados['resultados'], ResultadoLocal.fromJson),
+      regiao: dados['regiao'] as String?,
       atribuicao: dados['atribuicao'] as String?,
+    );
+  }
+
+  @override
+  Future<List<ResultadoLocal>> proximos(Coordenadas origem) async {
+    final dados =
+        await _api.get('/locais/proximos', query: origem.toQuery()) as _Json;
+    return _lista(dados['resultados'], ResultadoLocal.fromJson);
+  }
+
+  @override
+  Future<LocalSelecionado> detalhes(String placeId, {String? sessao}) async {
+    final dados =
+        await _api.get(
+              '/locais/detalhes/${Uri.encodeComponent(placeId)}',
+              query: {'sessao': ?sessao},
+            )
+            as _Json;
+    return LocalSelecionado(
+      LocalGoogle.fromJson(dados['local'] as _Json),
+      dados['comprovante'] as String,
     );
   }
 }

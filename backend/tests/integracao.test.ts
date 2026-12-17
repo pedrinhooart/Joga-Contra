@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PNG_1X1 } from './dados-teste.js';
+import { comLocalGoogle, PNG_1X1 } from './dados-teste.js';
 
 /**
  * Integração API + MySQL. Grava dados fictícios (teste.homologacao.*@example.com) de verdade, por
@@ -93,7 +93,7 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
   });
 
   async function publicar(c: Capitao, extra?: Record<string, unknown>) {
-    const r = await api(c).post('/anuncios').send(dadosAnuncio(extra));
+    const r = await api(c).post('/anuncios').send(await comLocalGoogle(c.idUsuario, dadosAnuncio(extra)));
     expect(r.status).toBe(201);
     return r.body.data;
   }
@@ -181,7 +181,7 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     });
     const perfil = await api(r.body.data as Capitao).get(`/times/${r.body.data.time.idTime}`);
     expect(perfil.status).toBe(200); // continua visível no perfil público
-    const c = { token: r.body.data.token } as Capitao;
+    const c = { token: r.body.data.token, idUsuario: r.body.data.usuario.idUsuario } as Capitao;
     const anuncio = await publicar(c, { idModalidade: QUADRA, idCategoriaEtaria: SUB_17, idNivelTecnico: INTERMEDIARIO });
     expect(anuncio).toMatchObject({
       modalidade: { id: QUADRA }, categoriaEtaria: { id: SUB_17 }, nivelTecnico: { id: INTERMEDIARIO }, quantidadeJogadores: 7,
@@ -288,11 +288,11 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     const dia = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     const diaSeguinte = new Date(Date.parse(`${dia}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     const marca = `Biase${randomUUID().slice(0, 8)}`;
-    const criado = await api(dono).post('/anuncios').send({
+    const criado = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, {
       ...dadosAnuncio({ cidade: 'Cascavel', siglaEstado: 'PR', nomeLocal: `Arena ${marca}` }),
       dataHoraInicio: undefined,
       dataHoraLocal: `${dia}T21:00`,
-    });
+    }));
     expect(criado.status).toBe(201);
     const local = { dataHoraLocal: `${dia}T21:00:00`, fusoHorario: 'America/Sao_Paulo' };
     expect(criado.body.data).toMatchObject(local);
@@ -445,7 +445,7 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     });
     expect(anuncio.time.idTime).toBe(dono.idTime);
 
-    const editado = await api(dono).put(`/anuncios/${anuncio.idAnuncio}`).send(dadosAnuncio({ nomeLocal: 'Novo Campo', idMandoCampo: null }));
+    const editado = await api(dono).put(`/anuncios/${anuncio.idAnuncio}`).send(await comLocalGoogle(dono.idUsuario, dadosAnuncio({ nomeLocal: 'Novo Campo', idMandoCampo: null })));
     expect(editado.status).toBe(200);
     expect(editado.body.data.nomeLocal).toBe('Novo Campo');
     expect(editado.body.data.mandoCampo).toBeNull();
@@ -482,11 +482,12 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
       latitude: -23.9596,
       longitude: -46.3392,
     };
-    const criado = await api(dono).post('/anuncios').send(novo);
+    const criado = await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, novo));
     expect(criado.status).toBe(201);
     expect(criado.body.data).toMatchObject({
       categoriaEtaria: null, quantidadeJogadores: null, mandoCampo: null, bairro: null,
       duracaoMinutos: 75, endereco: novo.endereco, latitude: -23.9596, longitude: -46.3392,
+      cidade: 'Santos', siglaEstado: 'SP', googlePlaceId: expect.stringMatching(/^ChIJteste/),
     });
 
     // Continua na busca (LEFT JOIN) e sai com o filtro de categoria (só anúncios antigos têm).
@@ -494,12 +495,15 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     expect((await busca()).body.data.map((a: any) => a.duracaoMinutos)).toEqual([75]);
     expect((await busca(`&idCategoriaEtaria=${LIVRE}`)).body.data).toEqual([]);
 
-    // Duração obrigatória e dentro dos limites; coordenadas sempre em par.
+    // Duração obrigatória e dentro dos limites; local digitado (com ou sem coordenadas) é recusado.
     const { duracaoMinutos: _sem, ...semDuracao } = novo;
-    expect((await api(dono).post('/anuncios').send(semDuracao)).status).toBe(400);
-    expect((await api(dono).post('/anuncios').send({ ...novo, duracaoMinutos: 0 })).status).toBe(400);
-    expect((await api(dono).post('/anuncios').send({ ...novo, duracaoMinutos: 601 })).status).toBe(400);
-    expect((await api(dono).post('/anuncios').send({ ...novo, longitude: null })).status).toBe(400);
+    const enviar = async (corpo: Record<string, unknown>) => (await api(dono).post('/anuncios').send(await comLocalGoogle(dono.idUsuario, corpo))).status;
+    expect(await enviar(semDuracao)).toBe(400);
+    expect(await enviar({ ...novo, duracaoMinutos: 0 })).toBe(400);
+    expect(await enviar({ ...novo, duracaoMinutos: 601 })).toBe(400);
+    const digitado = await api(dono).post('/anuncios').send(novo);
+    expect(digitado.status).toBe(400);
+    expect(digitado.body.error.code).toBe('LOCAL_MANUAL');
 
     // A partida sai de um anúncio sem quantidade (coluna da partida aceita nulo).
     const s = await solicitar(rival, criado.body.data.idAnuncio);
@@ -511,11 +515,77 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     });
   });
 
+  it('local do Google Places: obrigatório, gravado no MySQL, copiado na partida e com retenção de 30 dias', async () => {
+    const dono = await novoCapitao('Local Google');
+    const rival = await novoCapitao('Rival Local Google');
+    const marca = `Google${randomUUID().slice(0, 8)}`;
+    const jogo = {
+      idModalidade: SOCIETY, idNivelTecnico: INTERMEDIARIO, duracaoMinutos: 90,
+      dataHoraInicio: new Date(Date.now() + 6 * 86_400_000).toISOString(),
+    };
+    const arena = {
+      nomeLocal: `${marca} Arena`, cidade: 'Cascavel', siglaEstado: 'PR', bairro: 'Centro', cep: '85810-010',
+      endereco: 'R. Paraná, 2000 - Centro, Cascavel - PR, 85810-010, Brasil', latitude: -24.955789, longitude: -53.455211,
+    };
+
+    // Sem estabelecimento, com local digitado ou com a seleção feita por outro capitão: recusado.
+    expect((await api(dono).post('/anuncios').send(jogo)).body.error.code).toBe('LOCAL_OBRIGATORIO');
+    expect((await api(dono).post('/anuncios').send({ ...jogo, ...arena })).body.error.code).toBe('LOCAL_MANUAL');
+    const alheio = await api(dono).post('/anuncios').send(await comLocalGoogle(rival.idUsuario, { ...jogo, ...arena }));
+    expect(alheio.body.error.code).toBe('LOCAL_INVALIDO');
+
+    const corpo = await comLocalGoogle(dono.idUsuario, { ...jogo, ...arena });
+    const criado = await api(dono).post('/anuncios').send(corpo);
+    expect(criado.status).toBe(201);
+    const anuncio = criado.body.data;
+    expect(anuncio).toMatchObject({
+      nomeLocal: `${marca} Arena`, cidade: 'Cascavel', siglaEstado: 'PR', bairro: 'Centro', cep: '85810-010',
+      endereco: arena.endereco, latitude: -24.955789, longitude: -53.455211, googlePlaceId: expect.stringMatching(/^ChIJteste/),
+    });
+    const [[linha]] = await pool.query(
+      'SELECT google_place_id, cep, latitude, longitude, data_local_google FROM anuncios_partidas WHERE id_anuncio = ?',
+      [anuncio.idAnuncio],
+    );
+    expect(linha).toMatchObject({ google_place_id: anuncio.googlePlaceId, cep: '85810-010', latitude: -24.955789, longitude: -53.455211 });
+    expect(Date.now() - new Date(linha.data_local_google).getTime()).toBeLessThan(5 * 60_000);
+
+    // Editar sem nova seleção mantém o local; com nova seleção, troca o local inteiro.
+    const { comprovanteLocal: _usado, ...semNovaSelecao } = corpo;
+    const mantido = await api(dono).put(`/anuncios/${anuncio.idAnuncio}`).send({ ...semNovaSelecao, descricao: 'Mesmo local' });
+    expect(mantido.status).toBe(200);
+    expect(mantido.body.data).toMatchObject({ googlePlaceId: anuncio.googlePlaceId, nomeLocal: `${marca} Arena`, descricao: 'Mesmo local' });
+    const trocado = await api(dono).put(`/anuncios/${anuncio.idAnuncio}`)
+      .send(await comLocalGoogle(dono.idUsuario, { ...jogo, nomeLocal: `${marca} Quadra`, cidade: 'Toledo', siglaEstado: 'PR' }));
+    expect(trocado.status).toBe(200);
+    expect(trocado.body.data).toMatchObject({ nomeLocal: `${marca} Quadra`, cidade: 'Toledo', cep: null });
+    expect(trocado.body.data.googlePlaceId).not.toBe(anuncio.googlePlaceId);
+
+    // A partida confirmada copia o estabelecimento (exibido sem nova consulta ao Google).
+    const s = await solicitar(rival, anuncio.idAnuncio);
+    const { idPartida } = (await api(dono).patch(`/solicitacoes/${s.idSolicitacao}/confirmar`).expect(200)).body.data;
+    for (const c of [dono, rival]) {
+      expect((await api(c).get(`/partidas/${idPartida}`)).body.data).toMatchObject({
+        nomeLocal: `${marca} Quadra`, cidade: 'Toledo', siglaEstado: 'PR', googlePlaceId: trocado.body.data.googlePlaceId,
+        latitude: -23.55052, longitude: -46.633308,
+      });
+    }
+
+    // Termos do Google: coordenadas com mais de 30 dias são apagadas; Place ID e endereço ficam.
+    const { expurgarCoordenadasGoogle } = await import('../src/services/rotinas.js');
+    const antigo = await publicar(dono, { nomeLocal: `${marca} Antigo` });
+    await pool.query('UPDATE anuncios_partidas SET data_local_google = data_local_google - INTERVAL 31 DAY WHERE id_anuncio = ?', [antigo.idAnuncio]);
+    expect(await expurgarCoordenadasGoogle()).toBeGreaterThanOrEqual(1);
+    expect((await api(dono).get(`/anuncios/${antigo.idAnuncio}`)).body.data).toMatchObject({
+      latitude: null, longitude: null, nomeLocal: `${marca} Antigo`, googlePlaceId: antigo.googlePlaceId,
+    });
+    expect((await api(rival).get(`/partidas/${idPartida}`)).body.data.latitude).toBe(-23.55052); // recente: mantém
+  });
+
   it('rejeita anúncio sem nível técnico, com data passada ou com poucos jogadores', async () => {
     const c = await novoCapitao('Validações');
-    expect((await api(c).post('/anuncios').send(dadosAnuncio({ idNivelTecnico: null }))).status).toBe(400);
-    expect((await api(c).post('/anuncios').send(dadosAnuncio({ quantidadeJogadores: 4 }))).status).toBe(400);
-    const passada = await api(c).post('/anuncios').send(dadosAnuncio({ dataHoraInicio: '2020-01-01T10:00:00.000Z' }));
+    expect((await api(c).post('/anuncios').send(await comLocalGoogle(c.idUsuario, dadosAnuncio({ idNivelTecnico: null })))).status).toBe(400);
+    expect((await api(c).post('/anuncios').send(await comLocalGoogle(c.idUsuario, dadosAnuncio({ quantidadeJogadores: 4 })))).status).toBe(400);
+    const passada = await api(c).post('/anuncios').send(await comLocalGoogle(c.idUsuario, dadosAnuncio({ dataHoraInicio: '2020-01-01T10:00:00.000Z' })));
     expect(passada.status).toBe(409);
     expect(passada.body.error.message).toContain('futuros');
   });
@@ -665,7 +735,7 @@ describe.runIf(ativo)('integração com joga_contra_v2', () => {
     expect((await api(estranho).post(`/solicitacoes/${s1.idSolicitacao}/mensagens`).send({ texto: 'Oi' })).status).toBe(404);
     expect((await api(estranho).patch(`/solicitacoes/${s1.idSolicitacao}/confirmar`)).status).toBe(404);
     expect((await api(estranho).get(`/anuncios/${anuncio.idAnuncio}/solicitacoes`)).status).toBe(403);
-    expect((await api(estranho).put(`/anuncios/${anuncio.idAnuncio}`).send(dadosAnuncio())).status).toBe(403);
+    expect((await api(estranho).put(`/anuncios/${anuncio.idAnuncio}`).send(await comLocalGoogle(estranho.idUsuario, dadosAnuncio()))).status).toBe(403);
     expect((await api(estranho).patch(`/anuncios/${anuncio.idAnuncio}/status`).send({ status: 'pausado' })).status).toBe(403);
     expect((await api(estranho).delete(`/anuncios/${anuncio.idAnuncio}`)).status).toBe(403);
     expect((await api(escolhido).patch(`/solicitacoes/${s1.idSolicitacao}/recusar`)).status).toBe(403);

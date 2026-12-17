@@ -9,10 +9,8 @@ import '../models/referencia.dart';
 import '../models/solicitacao_confronto.dart';
 import '../models/time.dart';
 import '../repositories/contratos.dart';
-import '../services/municipios.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
-import '../widgets/campo_cidade.dart';
 import '../widgets/campo_local.dart';
 import '../widgets/campos_data_hora.dart';
 import '../widgets/carregador.dart';
@@ -39,8 +37,6 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   late TimeOfDay? horario = e == null
       ? null
       : TimeOfDay.fromDateTime(e!.dataHoraInicio.toLocal());
-  late final cidade = TextEditingController(text: e?.cidade ?? '');
-  late final local = TextEditingController(text: e?.nomeLocal ?? '');
   late final taxa = TextEditingController(
     text: e?.valorAluguelPorTime == null
         ? ''
@@ -48,11 +44,12 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
   );
   late final observacoes = TextEditingController(text: e?.descricao ?? '');
   int? modalidade, nivel, duracao;
-  String? siglaEstado;
 
-  /// Endereço e coordenadas do local escolhido nas sugestões.
-  late String? endereco = e?.endereco;
-  late double? latitude = e?.latitude, longitude = e?.longitude;
+  /// Estabelecimento escolhido agora na pesquisa do Google Places.
+  LocalSelecionado? _local;
+
+  /// Local já gravado no anúncio em edição: vale até ser trocado ou removido.
+  late LocalDaPartida? _localAtual = e?.localDaPartida;
   bool salvando = false;
   bool _iniciado = false;
 
@@ -71,36 +68,14 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
     modalidade = e?.modalidade.id ?? time.modalidades.firstOrNull?.id;
     nivel = e?.nivelTecnico?.id ?? time.nivelTecnico?.id;
     duracao = e?.duracaoMinutos;
-    siglaEstado = e?.siglaEstado ?? time.siglaEstado;
-    if (cidade.text.isEmpty) cidade.text = time.cidade;
-    cidade.addListener(_cidadeMudou);
   }
 
   @override
   void dispose() {
-    for (final c in [cidade, local, taxa, observacoes]) {
+    for (final c in [taxa, observacoes]) {
       c.dispose();
     }
     super.dispose();
-  }
-
-  /// Nome oficial da cidade digitada/escolhida, ou nulo se ainda não é válida.
-  String? get _cidadeOficial => siglaEstado == null
-      ? null
-      : Municipios.carregado?.oficial(siglaEstado!, cidade.text);
-
-  String? _ultimaCidade;
-  void _cidadeMudou() {
-    final atual = _cidadeOficial;
-    if (atual == _ultimaCidade) return;
-    _ultimaCidade = atual;
-    setState(() {}); // atualiza as sugestões de locais
-  }
-
-  void _localEscolhido(LocalEsportivo? l) {
-    endereco = l?.endereco;
-    latitude = l?.latitude;
-    longitude = l?.longitude;
   }
 
   DateTime? get _inicio => dia == null || horario == null
@@ -275,33 +250,15 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
                 (duracao ?? 0) <= 0 ? 'Escolha a duração da partida' : null,
           ),
           const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: siglaEstado,
-            decoration: const InputDecoration(labelText: 'Estado'),
-            items: refs.estados
-                .map(
-                  (s) => DropdownMenuItem(value: s.sigla, child: Text(s.sigla)),
-                )
-                .toList(),
-            onChanged: (v) => setState(() {
-              // Cidade e local de outro estado nunca ficam por engano.
-              if (v != siglaEstado) {
-                cidade.clear();
-                local.clear();
-                _localEscolhido(null);
-              }
-              siglaEstado = v;
-            }),
-            validator: (v) => v == null ? 'Selecione o estado' : null,
-          ),
-          const SizedBox(height: 10),
-          CampoCidade(controller: cidade, siglaEstado: siglaEstado),
-          const SizedBox(height: 10),
+          // Cidade e estado vêm do estabelecimento escolhido no Google.
           CampoLocal(
-            controller: local,
-            siglaEstado: siglaEstado,
-            cidade: _cidadeOficial,
-            onLocal: _localEscolhido,
+            selecionado: _local,
+            atual: _localAtual,
+            onSelecionado: (l) => setState(() => _local = l),
+            onRemover: () => setState(() {
+              _local = null;
+              _localAtual = null;
+            }),
           ),
           const SizedBox(height: 10),
           TextFormField(
@@ -370,13 +327,9 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
           idNivelTecnico: nivel!,
           dataHoraInicio: _inicio!,
           duracaoMinutos: duracao!,
-          // Nome oficial do IBGE (o validador da cidade já garantiu).
-          cidade: _cidadeOficial!,
-          siglaEstado: siglaEstado!,
-          nomeLocal: local.text.trim(),
-          endereco: endereco,
-          latitude: latitude,
-          longitude: longitude,
+          // Só o comprovante do estabelecimento conferido; sem troca na
+          // edição, a API mantém o local gravado.
+          local: _local,
           valorAluguelPorTime: taxaTexto.isEmpty
               ? null
               : double.parse(taxaTexto),
@@ -385,7 +338,6 @@ class _CreateGameScreenState extends State<CreateGameScreen> {
           idCategoriaEtaria: e?.categoriaEtaria?.id,
           idMandoCampo: e?.mandoCampo?.id,
           quantidadeJogadores: e?.quantidadeJogadores,
-          bairro: e?.bairro,
         ),
       );
     } finally {

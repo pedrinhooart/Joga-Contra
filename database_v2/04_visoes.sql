@@ -66,7 +66,7 @@ SELECT a.id_anuncio, a.id_time, t.nome AS nome_time, t.sigla AS sigla_time, t.ur
        a.id_mando_campo, mc.codigo AS codigo_mando_campo, mc.nome AS nome_mando_campo,
        mc.ordem AS ordem_mando_campo,
        a.quantidade_jogadores, a.data_hora_inicio, a.duracao_minutos, a.cidade, a.sigla_estado, a.bairro, a.nome_local,
-       a.endereco, a.latitude, a.longitude, a.valor_aluguel_por_time, a.descricao, a.status,
+       a.endereco, a.cep, a.latitude, a.longitude, a.google_place_id, a.valor_aluguel_por_time, a.descricao, a.status,
        (SELECT COUNT(*) FROM solicitacoes_confronto s
          WHERE s.id_anuncio = a.id_anuncio AND s.status = 'pendente') AS total_solicitacoes,
        a.data_criacao, a.data_atualizacao

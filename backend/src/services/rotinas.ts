@@ -1,4 +1,4 @@
-import type { RowDataPacket } from 'mysql2';
+import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { pool } from '../config/db.js';
 import { acordarFilaPush } from './push.js';
 import { env } from '../config/env.js';
@@ -35,10 +35,38 @@ export async function executarRotinas() {
   void acordarFilaPush();
 }
 
+/**
+ * Termos do Google: coordenadas do Places ficam gravadas por no máximo 30 dias.
+ * Apaga latitude e longitude dos locais do Google consultados há mais de
+ * GOOGLE_PLACES_DIAS_COORDENADAS dias. Place ID, nome, endereço, cidade e CEP
+ * ficam ("Abrir no Google Maps" segue funcionando pelo Place ID). Locais
+ * antigos, digitados (sem Place ID), e os registros preservados não mudam.
+ */
+export async function expurgarCoordenadasGoogle(agora = new Date()) {
+  const limite = new Date(agora.getTime() - env.GOOGLE_PLACES_DIAS_COORDENADAS * 24 * UMA_HORA_MS);
+  const corte = env.ROTINAS_PRESERVAR_ATE;
+  const filtro = 'data_local_google IS NOT NULL AND data_local_google < ? AND latitude IS NOT NULL'
+    + (corte ? ' AND data_criacao > ?' : '');
+  let total = 0;
+  for (const tabela of ['anuncios_partidas', 'partidas']) {
+    // data_atualizacao = data_atualizacao: a retenção não conta como edição.
+    const [r] = await pool.query<ResultSetHeader>(
+      `UPDATE ${tabela} SET latitude = NULL, longitude = NULL, data_atualizacao = data_atualizacao WHERE ${filtro}`,
+      corte ? [limite, corte] : [limite],
+    );
+    total += r.affectedRows;
+  }
+  if (total) console.log(`Retenção do Google Places: coordenadas apagadas em ${total} registro(s).`);
+  return total;
+}
+
 /** Agenda as rotinas: ao iniciar e a cada hora. Falhas só são registradas. */
 export function agendarRotinas() {
-  const rodar = () =>
+  const rodar = () => {
     executarRotinas().catch((erro) => console.error('Falha nas rotinas agendadas:', erro?.code ?? erro?.message));
+    expurgarCoordenadasGoogle().catch((erro) =>
+      console.error('Falha na retenção das coordenadas do Google:', erro?.code ?? erro?.message));
+  };
   rodar();
   return setInterval(rodar, UMA_HORA_MS);
 }

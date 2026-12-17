@@ -1,256 +1,207 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
+
 import '../models/local_esportivo.dart';
-import '../services/municipios.dart';
-import '../state/app_state.dart';
+import '../screens/pesquisa_local_screen.dart';
+import '../services/localizacao.dart';
 import '../theme/app_theme.dart';
 
-/// Local da partida com sugestões de locais esportivos reais da cidade.
-/// A lista vem da API uma vez por cidade e é filtrada no aparelho enquanto o
-/// capitão digita. Também aceita um local digitado à mão.
-class CampoLocal extends StatefulWidget {
+/// Mensagem de validação: o anúncio não é publicado sem estabelecimento.
+const mensagemLocalObrigatorio =
+    'Escolha o local da partida na pesquisa de estabelecimentos.';
+
+/// "Local da partida": só um estabelecimento encontrado no Google Places e
+/// confirmado na [PesquisaLocalScreen]. Não há texto livre, endereço digitado
+/// nem ponto marcado no mapa.
+///
+/// [selecionado] é o escolhido agora (com o comprovante para a API);
+/// [atual], o local já gravado no anúncio em edição, mantido enquanto o
+/// capitão não trocar nem remover.
+class CampoLocal extends StatelessWidget {
   const CampoLocal({
     super.key,
-    required this.controller,
-    required this.siglaEstado,
-    required this.cidade,
-    required this.onLocal,
+    required this.selecionado,
+    required this.atual,
+    required this.onSelecionado,
+    required this.onRemover,
+    this.localizacao,
   });
 
-  final TextEditingController controller;
-  final String? siglaEstado;
+  final LocalSelecionado? selecionado;
+  final LocalDaPartida? atual;
+  final ValueChanged<LocalSelecionado> onSelecionado;
+  final VoidCallback onRemover;
 
-  /// Nome oficial da cidade, ou nulo enquanto não houver cidade válida.
-  final String? cidade;
+  /// Só para testes: GPS simulado na pesquisa.
+  final ServicoLocalizacao? localizacao;
 
-  /// Local escolhido nas sugestões; nulo quando o texto é digitado à mão.
-  final ValueChanged<LocalEsportivo?> onLocal;
+  LocalDaPartida? get _exibido => selecionado?.local.localDaPartida ?? atual;
 
-  /// Uma consulta por cidade durante a execução do app: em andamento e prontas.
-  static final _cache = <String, Future<LocaisDaCidade>>{};
-  static final _prontos = <String, LocaisDaCidade>{};
-
-  /// Só para testes: esquece as cidades já consultadas.
-  @visibleForTesting
-  static void limparCache() {
-    _cache.clear();
-    _prontos.clear();
+  Future<void> _pesquisar(
+    BuildContext context,
+    FormFieldState<void> campo,
+  ) async {
+    final escolhido = await PesquisaLocalScreen.abrir(
+      context,
+      localizacao: localizacao,
+    );
+    // Fechou sem escolher, ou o formulário saiu da tela enquanto pesquisava.
+    if (escolhido == null || !campo.mounted) return;
+    onSelecionado(escolhido);
+    campo.didChange(null);
   }
 
   @override
-  State<CampoLocal> createState() => _CampoLocalState();
+  Widget build(BuildContext context) => FormField<void>(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
+    validator: (_) => _exibido == null ? mensagemLocalObrigatorio : null,
+    builder: (campo) {
+      final local = _exibido;
+      final erro = campo.errorText;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (local == null)
+            _BotaoPesquisar(
+              erro: erro != null,
+              onTap: () => _pesquisar(context, campo),
+            )
+          else
+            _LocalEscolhido(
+              local,
+              antigo: selecionado == null && !local.doGoogle,
+              onAlterar: () => _pesquisar(context, campo),
+              onRemover: () {
+                onRemover();
+                campo.didChange(null);
+              },
+            ),
+          if (erro != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 12, top: 6),
+              child: Text(
+                erro,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }
 
-class _CampoLocalState extends State<CampoLocal> {
-  final _foco = FocusNode();
-  Timer? _espera;
-  LocaisDaCidade? _dados;
-  bool _carregando = false, _falhou = false;
-  LocalEsportivo? _escolhido;
-
-  String? get _chave => widget.siglaEstado == null || widget.cidade == null
-      ? null
-      : '${widget.siglaEstado}|${widget.cidade}';
+class _BotaoPesquisar extends StatelessWidget {
+  const _BotaoPesquisar({required this.erro, required this.onTap});
+  final bool erro;
+  final VoidCallback onTap;
 
   @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_textoMudou);
-    _agendar();
-  }
-
-  @override
-  void didUpdateWidget(CampoLocal antigo) {
-    super.didUpdateWidget(antigo);
-    if (antigo.siglaEstado != widget.siglaEstado ||
-        antigo.cidade != widget.cidade) {
-      _agendar();
-    }
-  }
-
-  @override
-  void dispose() {
-    _espera?.cancel();
-    widget.controller.removeListener(_textoMudou);
-    _foco.dispose();
-    super.dispose();
-  }
-
-  /// Editar o texto de um local escolhido vira preenchimento manual.
-  void _textoMudou() {
-    if (_escolhido != null && widget.controller.text != _escolhido!.nome) {
-      _escolhido = null;
-      widget.onLocal(null);
-    }
-  }
-
-  /// Espera a cidade "assentar" antes de consultar (evita pedidos à toa).
-  void _agendar() {
-    _espera?.cancel();
-    setState(() {
-      _dados = null;
-      _falhou = false;
-      _carregando = _chave != null;
-    });
-    final chave = _chave;
-    if (chave == null) return;
-    final pronto = CampoLocal._prontos[chave];
-    if (pronto != null) {
-      // Cidade já consultada: sugestões na hora, sem espera nem rede.
-      setState(() {
-        _dados = pronto;
-        _carregando = false;
-      });
-      return;
-    }
-    _espera = Timer(const Duration(milliseconds: 500), () async {
-      final repos = AppScope.repos(context);
-      final consulta = CampoLocal._cache.putIfAbsent(
-        chave,
-        () => repos.locais.daCidade(widget.siglaEstado!, widget.cidade!),
-      );
-      try {
-        final dados = await consulta;
-        CampoLocal._prontos[chave] = dados;
-        if (mounted && chave == _chave) {
-          setState(() {
-            _dados = dados;
-            _carregando = false;
-          });
-        }
-      } catch (_) {
-        CampoLocal._cache.remove(chave); // tenta de novo na próxima vez
-        if (mounted && chave == _chave) {
-          setState(() {
-            _falhou = true;
-            _carregando = false;
-          });
-        }
-      }
-    });
-  }
-
-  List<LocalEsportivo> _sugestoes(String texto) {
-    final locais = _dados?.locais ?? const <LocalEsportivo>[];
-    final busca = Municipios.normalizar(texto);
-    if (busca.isEmpty) return locais.take(50).toList();
-    final inicio = <LocalEsportivo>[], meio = <LocalEsportivo>[];
-    for (final l in locais) {
-      final n = Municipios.normalizar(l.nome);
-      if (n.startsWith(busca)) {
-        inicio.add(l);
-      } else if (n.contains(busca) ||
-          Municipios.normalizar(l.endereco ?? '').contains(busca)) {
-        meio.add(l);
-      }
-    }
-    return [...inicio, ...meio].take(50).toList();
-  }
-
-  String? get _ajuda {
-    final cidade = widget.cidade;
-    if (cidade == null) return 'Escolha a cidade para ver sugestões.';
-    if (_carregando) return 'Buscando locais esportivos em $cidade…';
-    if (_falhou) return 'Sugestões indisponíveis agora. Digite o local.';
-    if (_dados != null && _dados!.locais.isEmpty) {
-      return 'Nenhum local esportivo cadastrado em $cidade. Digite o local.';
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) => RawAutocomplete<LocalEsportivo>(
-    textEditingController: widget.controller,
-    focusNode: _foco,
-    optionsViewOpenDirection: OptionsViewOpenDirection.mostSpace,
-    displayStringForOption: (l) => l.nome,
-    optionsBuilder: (valor) => _sugestoes(valor.text),
-    onSelected: (local) {
-      _escolhido = local;
-      widget.onLocal(local);
-    },
-    fieldViewBuilder: (context, controller, foco, enviar) => TextFormField(
-      controller: controller,
-      focusNode: foco,
-      textCapitalization: TextCapitalization.words,
-      decoration: InputDecoration(
-        labelText: 'Local da partida',
-        hintText: 'Nome do campo ou quadra',
-        helperText: _ajuda,
-        helperMaxLines: 2,
-        suffixIcon: _carregando
-            ? const Padding(
-                padding: EdgeInsets.all(14),
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            : null,
-      ),
-      validator: (v) =>
-          (v == null || v.trim().isEmpty) ? 'Campo obrigatório' : null,
-      onFieldSubmitted: (_) => enviar(),
-    ),
-    optionsViewBuilder: (context, selecionar, opcoes) => Material(
-      color: Colors.white,
-      elevation: 3,
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: InkWell(
+      key: const Key('campo-local'),
+      onTap: onTap,
       borderRadius: BorderRadius.circular(8),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 280),
-        child: ListView(
-          key: const ValueKey('sugestoes-local'),
-          padding: EdgeInsets.zero,
-          shrinkWrap: true,
+      child: InputDecorator(
+        isEmpty: true,
+        decoration: InputDecoration(
+          labelText: 'Local da partida',
+          hintText: 'Pesquisar estabelecimento esportivo',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: const Icon(Icons.chevron_right),
+          enabledBorder: erro
+              ? OutlineInputBorder(
+                  borderSide: BorderSide(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                )
+              : null,
+        ),
+        child: const SizedBox.shrink(),
+      ),
+    ),
+  );
+}
+
+class _LocalEscolhido extends StatelessWidget {
+  const _LocalEscolhido(
+    this.local, {
+    required this.antigo,
+    required this.onAlterar,
+    required this.onRemover,
+  });
+  final LocalDaPartida local;
+  final bool antigo;
+  final VoidCallback onAlterar, onRemover;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const Key('local-escolhido'),
+    padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      border: Border.all(color: antigo ? AppColors.border : AppColors.green),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            for (var i = 0; i < opcoes.length; i++)
-              Builder(
-                builder: (context) {
-                  final local = opcoes.elementAt(i);
-                  final destacado =
-                      AutocompleteHighlightedOption.of(context) == i;
-                  return InkWell(
-                    onTap: () => selecionar(local),
-                    child: Container(
-                      color: destacado ? AppColors.canvas : null,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            local.nome,
-                            style: const TextStyle(fontSize: 14),
-                          ),
-                          if (local.endereco != null)
-                            Text(
-                              local.endereco!,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppColors.muted,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+            Icon(
+              antigo ? Icons.place_outlined : Icons.check_circle,
+              size: 16,
+              color: AppColors.green,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              antigo ? 'Local atual' : 'Estabelecimento selecionado',
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.green,
+                fontWeight: FontWeight.w700,
               ),
-            if (_dados?.atribuicao != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-                child: Text(
-                  'Dados ${_dados!.atribuicao}',
-                  style: const TextStyle(fontSize: 9, color: AppColors.muted),
-                ),
-              ),
+            ),
           ],
         ),
-      ),
+        const SizedBox(height: 6),
+        Text(
+          local.nome,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+        ),
+        if (local.enderecoCurto != null)
+          Text(
+            local.enderecoCurto!,
+            style: const TextStyle(fontSize: 12, color: AppColors.ink),
+          ),
+        Text(
+          local.cidadeUf,
+          style: const TextStyle(fontSize: 11, color: AppColors.muted),
+        ),
+        if (antigo)
+          const Padding(
+            padding: EdgeInsets.only(top: 6, right: 8),
+            child: Text(
+              'Local cadastrado antes da pesquisa no Google. Ele continua '
+              'valendo; para trocar, escolha um estabelecimento na pesquisa.',
+              style: TextStyle(
+                fontSize: 11,
+                color: AppColors.muted,
+                height: 1.4,
+              ),
+            ),
+          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            TextButton(onPressed: onAlterar, child: const Text('Alterar')),
+            TextButton(onPressed: onRemover, child: const Text('Remover')),
+          ],
+        ),
+      ],
     ),
   );
 }

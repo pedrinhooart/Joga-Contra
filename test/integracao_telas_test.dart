@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'apoio_local_google.dart';
 import 'package:joga_contra/main.dart';
 import 'package:joga_contra/models/anuncio_partida.dart';
 import 'package:joga_contra/models/usuario.dart';
@@ -101,9 +103,7 @@ Future<(String, String)> _capitaoComAnuncio(String marca) async {
       quantidadeJogadores: 7,
       dataHoraInicio: DateTime.now().add(const Duration(days: 3)),
       duracaoMinutos: 90,
-      cidade: 'São Paulo',
-      siglaEstado: 'SP',
-      nomeLocal: 'Arena $marca',
+      local: await localGoogleTeste(repos),
       valorAluguelPorTime: 50,
     ),
   );
@@ -163,9 +163,7 @@ Future<(Repositorios, String)> _donoComJogo(
       idNivelTecnico: refs.niveisTecnicos.first.id,
       dataHoraInicio: quando,
       duracaoMinutos: 90,
-      cidade: 'São Paulo',
-      siglaEstado: 'SP',
-      nomeLocal: 'Arena $nomeTime',
+      local: await localGoogleTeste(repos),
     ),
   );
   return (repos, anuncio.id);
@@ -178,7 +176,7 @@ void main() {
 
   testWidgets(
     'login, início, busca, interesse, conversa, notificações e perfil',
-    skip: _url.isEmpty,
+    skip: _url.isEmpty || placeIdTeste.isEmpty,
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -315,7 +313,7 @@ void main() {
 
   testWidgets(
     'aceite no mesmo horário: Meus Desafios se atualiza sozinho',
-    skip: _url.isEmpty,
+    skip: _url.isEmpty || placeIdTeste.isEmpty,
     (tester) async {
       // Alta para a lista inteira ser montada; larga pela fonte dos testes.
       tester.view.physicalSize = const Size(600, 2800);
@@ -502,7 +500,7 @@ void main() {
 
   testWidgets(
     'central de notificações: aviso real no sino, na lista e lido',
-    skip: _url.isEmpty,
+    skip: _url.isEmpty || placeIdTeste.isEmpty,
     (tester) async {
       tester.view.physicalSize = const Size(600, 1600);
       tester.view.devicePixelRatio = 1;
@@ -522,9 +520,7 @@ void main() {
             idNivelTecnico: refs.niveisTecnicos.first.id,
             dataHoraInicio: DateTime.now().add(const Duration(days: 6)),
             duracaoMinutos: 90,
-            cidade: 'São Paulo',
-            siglaEstado: 'SP',
-            nomeLocal: 'Arena Avisos',
+            local: await localGoogleTeste(dono),
           ),
         );
         return anuncio.id;
@@ -577,7 +573,7 @@ void main() {
 
   testWidgets(
     'eventos reais: "Desafio aceito!" chega ao desafiante e abre o jogo',
-    skip: _url.isEmpty,
+    skip: _url.isEmpty || placeIdTeste.isEmpty,
     (tester) async {
       tester.view.physicalSize = const Size(600, 1600);
       tester.view.devicePixelRatio = 1;
@@ -600,9 +596,7 @@ void main() {
             idNivelTecnico: refs.niveisTecnicos.first.id,
             dataHoraInicio: DateTime.now().add(const Duration(days: 8)),
             duracaoMinutos: 90,
-            cidade: 'São Paulo',
-            siglaEstado: 'SP',
-            nomeLocal: 'Arena Biase',
+            local: await localGoogleTeste(dono),
           ),
         );
         final pedido = await joga.solicitacoes.solicitar(anuncio.id);
